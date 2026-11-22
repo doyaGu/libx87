@@ -219,7 +219,11 @@ X87_Float80 X87_Arithmetic::sine(const X87_Float80 &value, bool *out_of_range)
 #if defined(_M_IX86) || defined(__i386__)
     if(native_transcendental && use_native_path())
     {
-        if(out_of_range) *out_of_range = (value.get_sign_exponent() & 0x7fff) >= 0x3fff + 63;
+        // C2 reports finite, supported inputs outside the reduction range;
+        // NaNs, infinities and unsupported encodings take the special path.
+        const unsigned exponent = value.get_sign_exponent() & 0x7fff;
+        if(out_of_range) *out_of_range = exponent >= 0x3fff + 63 && exponent < 0x7fff
+            && (value.get_significand() >> 63) != 0;
         return x87_native_sine(value);
     }
 #endif
@@ -234,7 +238,9 @@ X87_Float80 X87_Arithmetic::cosine(const X87_Float80 &value, bool *out_of_range)
 #if defined(_M_IX86) || defined(__i386__)
     if(native_transcendental && use_native_path())
     {
-        if(out_of_range) *out_of_range = (value.get_sign_exponent() & 0x7fff) >= 0x3fff + 63;
+        const unsigned exponent = value.get_sign_exponent() & 0x7fff;
+        if(out_of_range) *out_of_range = exponent >= 0x3fff + 63 && exponent < 0x7fff
+            && (value.get_significand() >> 63) != 0;
         return x87_native_cosine(value);
     }
 #endif
