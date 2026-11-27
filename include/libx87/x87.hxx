@@ -183,6 +183,7 @@ public:
 
     X87_Float80 sine(const X87_Float80 &value, bool *out_of_range = 0);
     X87_Float80 cosine(const X87_Float80 &value, bool *out_of_range = 0);
+    X87_Float80 tangent(const X87_Float80 &value, bool *out_of_range = 0);
     X87_Float80 arctangent(const X87_Float80 &y, const X87_Float80 &x);
     // The C runtime's x87 asin and acos: for |x| < 1, an arctangent of x and
     // the square root of (1 + x)(1 - x) at the current precision with nearest

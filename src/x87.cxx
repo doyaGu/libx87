@@ -244,6 +244,14 @@ X87_Float80 X87_Arithmetic::cosine(const X87_Float80 &value, bool *out_of_range)
     return x87_output(result);
 }
 
+X87_Float80 X87_Arithmetic::tangent(const X87_Float80 &value, bool *out_of_range)
+{
+    extFloat80_t result = x87_input(value);
+    const int range = fptan(result, *static_cast<softfloat_status_t *>(get_status()));
+    if(out_of_range) *out_of_range = range != 0;
+    return x87_output(result);
+}
+
 X87_Float80 X87_Arithmetic::arctangent(const X87_Float80 &y, const X87_Float80 &x)
 {
 #if defined(_M_IX86) || defined(__i386__)
