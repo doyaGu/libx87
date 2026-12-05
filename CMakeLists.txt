@@ -1,4 +1,4 @@
-cmake_minimum_required(VERSION 3.12)
+cmake_minimum_required(VERSION 3.25)
 # Several consumers may carry their own submodule checkout in the same build.
 if(TARGET libx87::x87)
     return()
