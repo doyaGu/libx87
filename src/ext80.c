@@ -860,7 +860,7 @@ x87_float80_t x87_sqrt_slow(x87_ctx_t ctx, x87_float80_t a)
     return x87_sqrt_f(ctx, a, NULL);
 }
 
-x87_rel_t x87_compare(x87_float80_t a, x87_float80_t b)
+x87_rel_t x87_compare_slow(x87_float80_t a, x87_float80_t b)
 {
     return x87_compare_f(a, b, false, NULL);
 }

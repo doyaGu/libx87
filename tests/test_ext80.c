@@ -317,6 +317,65 @@ static int check_side_effects(void)
     return failures;
 }
 
+/* The inline paths against the general functions, over close and special values. */
+static int check_inline_paths(void)
+{
+    static const uint16_t exps[8] = {0u, 1u, 0x3ffeu, 0x3fffu, 0x3fffu, 0x4000u, 0x7ffeu, 0x7fffu};
+    static const uint64_t sigs[6] = {0u, 1u, UINT64_C(1) << 63, (UINT64_C(1) << 63) | 1u,
+                                     UINT64_C(3) << 62, UINT64_MAX};
+    const x87_ctx_t ctx = x87_ctx_default();
+    int failures = 0;
+    for (unsigned i = 0u; i < 96u * 96u; ++i) {
+        const unsigned p = i / 96u, q = i % 96u;
+        const x87_float80_t a = x87_from_bits((uint16_t)(exps[p / 12u] | ((p & 1u) << 15)), sigs[p / 2u % 6u]);
+        const x87_float80_t b = x87_from_bits((uint16_t)(exps[q / 12u] | ((q & 1u) << 15)), sigs[q / 2u % 6u]);
+        failures += x87_compare(a, b) != x87_compare_slow(a, b);
+        failures += !eq80(x87_add(ctx, a, b), x87_add_slow(ctx, a, b, 0u));
+        failures += !eq80(x87_sub(ctx, a, b), x87_add_slow(ctx, a, b, 1u));
+        failures += !eq80(x87_mul(ctx, a, b), x87_mul_slow(ctx, a, b));
+        failures += !eq80(x87_div(ctx, a, b), x87_div_slow(ctx, a, b));
+    }
+    if (failures != 0) fprintf(stderr, "inline paths: %d differ\n", failures);
+    return failures;
+}
+
+/* The same on random values close in size, half of them with few significant bits:
+ * carries, cancellations and ties. The exceptions must agree as well. */
+static int check_inline_rounding(void)
+{
+    uint64_t seed = UINT64_C(0x9e3779b97f4a7c15);
+    int failures = 0;
+    for (unsigned i = 0u; i < 200000u; ++i) {
+        x87_float80_t v[2];
+        for (unsigned k = 0u; k < 2u; ++k) {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            const uint64_t random = seed * UINT64_C(0x2545f4914f6cdd1d);
+            const uint64_t kept = (i & 1u) ? UINT64_MAX : ~(UINT64_MAX >> (1u + (seed >> 8) % 63u));
+            const uint64_t ones = (i & 6u) ? 0u : UINT64_MAX >> (seed >> 14) % 64u;
+            v[k] = x87_from_bits((uint16_t)((0x3fffu + (k ? seed % 70u : 0u)) | ((seed >> 20) & 0x8000u)),
+                                 (UINT64_C(1) << 63) | (random & kept) | ones);
+        }
+        const x87_float80_t a = v[(i >> 3) & 1u], b = v[(~i >> 3) & 1u];
+        for (unsigned op = 0u; op < 4u; ++op) {
+            x87_state_t fast, general;
+            x87_state_init(&fast, X87_PREC_64, X87_ROUND_NEAREST);
+            x87_state_init(&general, X87_PREC_64, X87_ROUND_NEAREST);
+            const x87_float80_t x = op == 0u ? x87_state_add(&fast, a, b)
+                                  : op == 1u ? x87_state_sub(&fast, a, b)
+                                  : op == 2u ? x87_state_mul(&fast, a, b)
+                                             : x87_state_div(&fast, a, b);
+            const x87_float80_t y = op < 2u ? x87_state_add_slow(&general, a, b, op)
+                                  : op == 2u ? x87_state_mul_slow(&general, a, b)
+                                             : x87_state_div_slow(&general, a, b);
+            failures += !eq80(x, y) || x87_state_get_exceptions(&fast) != x87_state_get_exceptions(&general);
+        }
+    }
+    if (failures != 0) fprintf(stderr, "inline rounding: %d differ\n", failures);
+    return failures;
+}
+
 int main(void)
 {
     int failures = 0;
@@ -327,6 +386,8 @@ int main(void)
     failures += check_host_rounding_invariance();
     failures += check_sqrt_boundaries();
     failures += check_side_effects();
+    failures += check_inline_paths();
+    failures += check_inline_rounding();
     if (failures != 0) {
         fprintf(stderr, "test_ext80: %d failure(s)\n", failures);
         return 1;
