@@ -415,6 +415,49 @@ static int check_stores_at_powers(void)
     return decided < 2 * trials / 100 * 99;
 }
 
+/* One step of an elimination: the target nearly cancels the product. */
+static int check_elimination(void)
+{
+    int decided = 0;
+    const int trials = 60000;
+#if X87_CERT_NEON || X87_CERT_SSE2
+    const x87_ctx_t ctx = x87_ctx_default();
+    const double odd[8] = {0.0, -0.0, 4.9e-324, 1e-200, 1e200, 1e290, (double)INFINITY, (double)NAN};
+    for (int trial = 0; trial < trials; ++trial) {
+        const int kind = trial % 6;
+        const double factor = kind == 1 ? rng_short(1 + trial % 9) : kind == 5 ? rng_unit() * 1e-129 : rng_short(53);
+        double source[2], target[2], want[2];
+        for (int i = 0; i < 2; ++i) {
+            const uint64_t r = rng_u64();
+            source[i] = kind == 5 ? rng_unit() * 1e-129 : rng_short(kind == 1 ? 1 + trial % 11 : 53);
+            target[i] = -(source[i] * factor);
+            if (kind == 2) target[i] *= 1.0 + (double)(r % 9u) * 0x1p-52;
+            if (kind == 3) target[i] += rng_unit() * (r & 1u ? 1.0 : 1e-12);
+            if (kind == 4 && (r & 1u)) source[i] = odd[r >> 1 & 7u];
+            if (kind == 4 && (r & 16u)) target[i] = odd[r >> 5 & 7u];
+            want[i] = x87_to_f64(ctx, x87_add(ctx, x87_mul(ctx, x87_load(source[i]), x87_load(factor)),
+                                              x87_load(target[i])));
+        }
+        if (factor == 0.0 || !x87_cert_input_safe(factor)) continue;
+#if X87_CERT_NEON
+        const bool ok = x87_cert_neon_eliminate_pair(target, source, vdupq_n_f64(factor));
+#else
+        const bool ok = x87_cert_sse2_eliminate_pair(target, source, _mm_set1_pd(factor));
+#endif
+        if (ok && (!same_f64_bits(target[0], want[0]) || !same_f64_bits(target[1], want[1]))) {
+            fprintf(stderr, "FAIL cert elimination, kind %d: %a %a, not %a %a\n", kind,
+                    target[0], target[1], want[0], want[1]);
+            return 1;
+        }
+        if (kind < 3) decided += ok;
+    }
+    printf("eliminations: %d of %d cancelled pairs decided\n", decided, trials / 2);
+    return decided != trials / 2;
+#else
+    return decided;
+#endif
+}
+
 /* A store near a rounding midpoint is decided when the bound ends before it, and only then. */
 static int check_stores_at_midpoints(void)
 {
@@ -444,6 +487,7 @@ int main(void)
     failures += check_exact_results();
     failures += check_unrounded_operations();
     failures += check_stores_at_powers();
+    failures += check_elimination();
     failures += check_stores_at_midpoints();
     if (failures != 0) {
         fprintf(stderr, "test_cert: %d failure(s)\n", failures);

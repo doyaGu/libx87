@@ -699,6 +699,57 @@ X87_CERT_INLINE bool x87_cert_neon_add_scaled_pair(double *target, const double 
     return false;
 }
 
+/* 2-wide ARM64 NEON certified elimination pair: target[0..1] += source[0..1] * factor
+ * where most sums cancel. The products are the x87's own, as in
+ * x87_cert_dd_mul_f64_rounded, so a sum may cancel down to their rounding.
+ * Caller guarantees factor != 0.0 && x87_cert_input_safe(factor). */
+X87_CERT_INLINE bool x87_cert_neon_eliminate_pair(double *target, const double *source, float64x2_t fv)
+{
+    if (!x87_cert_round_nearest()) return false;
+    const float64x2_t zero = vdupq_n_f64(0.0);
+    const float64x2_t sv = vld1q_f64(source);
+    const float64x2_t tv = vld1q_f64(target);
+    const uint64x2_t s_zero = vceqq_f64(sv, zero);
+    const float64x2_t p_hi = vmulq_f64(sv, fv);
+    const float64x2_t p_rest = vfmaq_f64(vnegq_f64(p_hi), sv, fv);
+    /* p_lo: p_rest to a multiple of the last of the product's 64 bits. The product
+     * is in the binade below p_hi if that is a power of two and p_rest opposes it. */
+    const float64x2_t power = vreinterpretq_f64_u64(vandq_u64(vreinterpretq_u64_f64(p_hi),
+                                                                    vdupq_n_u64(UINT64_C(0x7ff0000000000000))));
+    const uint64x2_t opposed = vcltzq_s64(vreinterpretq_s64_u64(veorq_u64(vreinterpretq_u64_f64(p_hi),
+                                                                      vreinterpretq_u64_f64(p_rest))));
+    const uint64x2_t below = vandq_u64(vceqq_f64(vabsq_f64(p_hi), power), opposed);
+    const float64x2_t step = vmulq_f64(power, vbslq_f64(below, vdupq_n_f64(1.5 / 4096.0), vdupq_n_f64(1.5 / 2048.0)));
+    const float64x2_t p_lo = vsubq_f64(vaddq_f64(p_rest, step), step);
+    const float64x2_t s_hi = vaddq_f64(p_hi, tv);
+    const float64x2_t s_bb = vsubq_f64(s_hi, p_hi);
+    const float64x2_t s_lo = vaddq_f64(vsubq_f64(p_hi, vsubq_f64(s_hi, s_bb)), vsubq_f64(tv, s_bb));
+    const float64x2_t lo = vaddq_f64(s_lo, p_lo);
+    const float64x2_t l_bb = vsubq_f64(lo, s_lo);
+    const float64x2_t lost = vabsq_f64(vaddq_f64(vsubq_f64(s_lo, vsubq_f64(lo, l_bb)), vsubq_f64(p_lo, l_bb)));
+    const float64x2_t sum = vaddq_f64(s_hi, lo);
+    const float64x2_t r_lo = vsubq_f64(lo, vsubq_f64(sum, s_hi));
+    /* A zero keeps its sign: s_hi where nothing was added. */
+    const float64x2_t r_hi = vbslq_f64(vceqq_f64(lo, zero), s_hi, sum);
+    /* x87_cert_rounding */
+    const float64x2_t abs_r = vabsq_f64(r_hi);
+    const float64x2_t g_step = vmulq_f64(r_hi, vdupq_n_f64(1.0 / 1024.0));
+    const float64x2_t grid = vsubq_f64(vaddq_f64(r_lo, g_step), g_step);
+    const float64x2_t near = vaddq_f64(vabsq_f64(vsubq_f64(r_lo, grid)), lost);
+    const float64x2_t err = vaddq_f64(lost, vminq_f64(near, vmulq_f64(vdupq_n_f64(X87_CERT_U64_GUARD), abs_r)));
+    const float64x2_t dist = vaddq_f64(vabsq_f64(r_lo), vmulq_f64(err, vdupq_n_f64(1.0 + 1.0e-12)));
+    const uint64x2_t t_ok = vcleq_f64(vabsq_f64(tv), vdupq_n_f64(1.0e280));
+    const uint64x2_t s_ok = x87_cert_neon_in_range(vabsq_f64(sv), X87_CERT_F64_IN_MIN, X87_CERT_F64_IN_MAX);
+    const uint64x2_t r_ok = x87_cert_neon_in_range(abs_r, X87_CERT_F64_MIN, X87_CERT_F64_MAX);
+    const uint64x2_t exact = vceqq_f64(err, zero);
+    const uint64x2_t stored = vorrq_u64(exact, vcltq_f64(dist, x87_cert_neon_midpoint_limit(abs_r)));
+    const uint64x2_t gone = vandq_u64(exact, vceqq_f64(r_hi, zero));
+    const uint64x2_t lane_ok = vorrq_u64(s_zero, vandq_u64(s_ok, vorrq_u64(gone, vandq_u64(r_ok, stored))));
+    if (!x87_cert_neon_all(vandq_u64(t_ok, lane_ok))) return false;
+    vst1q_f64(target, r_hi);
+    return true;
+}
+
 /* 2-wide ARM64 NEON certified scale pair: row[0..1] *= recip. */
 X87_CERT_INLINE bool x87_cert_neon_scale_pair_by_dd(double *row, x87_cert_dd_t recip)
 {
@@ -842,6 +893,63 @@ X87_CERT_INLINE bool x87_cert_sse2_add_scaled_pair(double *target, const double 
         return true;
     }
     return false;
+}
+
+/* a where the mask is set, else b. */
+X87_CERT_INLINE __m128d x87_cert_sse2_select(__m128d mask, __m128d a, __m128d b)
+{
+    return _mm_or_pd(_mm_and_pd(mask, a), _mm_andnot_pd(mask, b));
+}
+
+/* 2-wide x86-64 SSE2/FMA certified elimination pair: target[0..1] += source[0..1] * factor
+ * where most sums cancel. The products are the x87's own, as in
+ * x87_cert_dd_mul_f64_rounded, so a sum may cancel down to their rounding.
+ * Caller guarantees factor != 0.0 && x87_cert_input_safe(factor). */
+X87_CERT_INLINE bool x87_cert_sse2_eliminate_pair(double *target, const double *source, __m128d fv)
+{
+    if (!x87_cert_round_nearest()) return false;
+    const __m128d zero = _mm_set1_pd(0.0);
+    const __m128d sv = _mm_loadu_pd(source);
+    const __m128d tv = _mm_loadu_pd(target);
+    const __m128d s_zero = _mm_cmpeq_pd(sv, zero);
+    const __m128d p_hi = _mm_mul_pd(sv, fv);
+    const __m128d p_rest = x87_cert_sse2_two_prod_lo(sv, fv, p_hi);
+    /* p_lo: p_rest to a multiple of the last of the product's 64 bits. The product
+     * is in the binade below p_hi if that is a power of two and p_rest opposes it. */
+    const __m128d power = _mm_and_pd(p_hi, _mm_castsi128_pd(_mm_set_epi32(0x7ff00000, 0, 0x7ff00000, 0)));
+    const __m128d opposed = _mm_cmplt_pd(_mm_or_pd(_mm_and_pd(_mm_xor_pd(p_hi, p_rest), _mm_set1_pd(-0.0)),
+                                                _mm_set1_pd(1.0)), _mm_setzero_pd());
+    const __m128d below = _mm_and_pd(_mm_cmpeq_pd(x87_cert_sse2_abs(p_hi), power), opposed);
+    const __m128d step = _mm_mul_pd(power, x87_cert_sse2_select(below, _mm_set1_pd(1.5 / 4096.0),
+                                                                _mm_set1_pd(1.5 / 2048.0)));
+    const __m128d p_lo = _mm_sub_pd(_mm_add_pd(p_rest, step), step);
+    const __m128d s_hi = _mm_add_pd(p_hi, tv);
+    const __m128d s_bb = _mm_sub_pd(s_hi, p_hi);
+    const __m128d s_lo = _mm_add_pd(_mm_sub_pd(p_hi, _mm_sub_pd(s_hi, s_bb)), _mm_sub_pd(tv, s_bb));
+    const __m128d lo = _mm_add_pd(s_lo, p_lo);
+    const __m128d l_bb = _mm_sub_pd(lo, s_lo);
+    const __m128d lost = x87_cert_sse2_abs(_mm_add_pd(_mm_sub_pd(s_lo, _mm_sub_pd(lo, l_bb)), _mm_sub_pd(p_lo, l_bb)));
+    const __m128d sum = _mm_add_pd(s_hi, lo);
+    const __m128d r_lo = _mm_sub_pd(lo, _mm_sub_pd(sum, s_hi));
+    /* A zero keeps its sign: s_hi where nothing was added. */
+    const __m128d r_hi = x87_cert_sse2_select(_mm_cmpeq_pd(lo, zero), s_hi, sum);
+    /* x87_cert_rounding */
+    const __m128d abs_r = x87_cert_sse2_abs(r_hi);
+    const __m128d g_step = _mm_mul_pd(r_hi, _mm_set1_pd(1.0 / 1024.0));
+    const __m128d grid = _mm_sub_pd(_mm_add_pd(r_lo, g_step), g_step);
+    const __m128d near = _mm_add_pd(x87_cert_sse2_abs(_mm_sub_pd(r_lo, grid)), lost);
+    const __m128d err = _mm_add_pd(lost, _mm_min_pd(near, _mm_mul_pd(_mm_set1_pd(X87_CERT_U64_GUARD), abs_r)));
+    const __m128d dist = _mm_add_pd(x87_cert_sse2_abs(r_lo), _mm_mul_pd(err, _mm_set1_pd(1.0 + 1.0e-12)));
+    const __m128d t_ok = _mm_cmple_pd(x87_cert_sse2_abs(tv), _mm_set1_pd(1.0e280));
+    const __m128d s_ok = x87_cert_sse2_in_range(x87_cert_sse2_abs(sv), X87_CERT_F64_IN_MIN, X87_CERT_F64_IN_MAX);
+    const __m128d r_ok = x87_cert_sse2_in_range(abs_r, X87_CERT_F64_MIN, X87_CERT_F64_MAX);
+    const __m128d exact = _mm_cmpeq_pd(err, zero);
+    const __m128d stored = _mm_or_pd(exact, _mm_cmplt_pd(dist, x87_cert_sse2_midpoint_limit(abs_r)));
+    const __m128d gone = _mm_and_pd(exact, _mm_cmpeq_pd(r_hi, zero));
+    const __m128d lane_ok = _mm_or_pd(s_zero, _mm_and_pd(s_ok, _mm_or_pd(gone, _mm_and_pd(r_ok, stored))));
+    if (!x87_cert_sse2_all(_mm_and_pd(t_ok, lane_ok))) return false;
+    _mm_storeu_pd(target, r_hi);
+    return true;
 }
 
 /* 2-wide x86-64 SSE2/FMA certified scale pair: row[0..1] *= recip. */
