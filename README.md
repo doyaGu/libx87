@@ -10,9 +10,13 @@ Values use an explicit 64-bit significand and 16-bit sign/exponent
 struct tail padding is never serialized.
 
 > **Branch note:** This `c` branch is a clean-room, MIT-licensed pure-C
-> implementation (3 translation units, ~81 KiB static archive, zero third-party
+> implementation (3 translation units, ~83 KiB static archive, zero third-party
 > dependencies). For the original C++11 wrapper over Bochs SoftFloat3e, see the
 > `main` branch.
+>
+> One part is not clean-room: the order of the steps and the polynomial
+> coefficients of the transcendentals are taken from the Bochs sources (no code
+> is copied); see `src/trans.c`.
 
 ## Features
 
@@ -21,7 +25,7 @@ struct tail padding is never serialized.
   down, up, toward zero), including subnormals, pseudo-denormals, signed zeros,
   infinities, QNaN/SNaN payload propagation, IEEE-754 tininess-after-rounding,
   and x87 unsupported encodings.
-- **Intel x87 transcendentals (128-bit Q2.126 fixed-point)**: `fsin`, `fcos`,
+- **Intel x87 transcendentals (bit for bit as Intel processors)**: `fsin`, `fcos`,
   `fptan` (with Intel Pentium 66-bit $\pi/2$ range reduction and $|x| \ge 2^{63}$
   C2 out-of-range reporting), `fpatan` (`atan2`), `f2xm1`, `fyl2x`, `frndint`,
   `fscale`, `exp`, MSVC CRT `asin`/`acos`, and rounding-aware constants
@@ -112,9 +116,12 @@ changing the host floating-point exception flags during those estimates.
 - **Accuracy**: Differentially verified against Bochs SoftFloat3e (`main`
   branch) with **0 bit/flag failures** across all 12 `(PC × RC)` combinations
   and all 4 host `fesetround()` modes for core arithmetic, conversions, and
-  6-bit exception flags, and **≤ 1 ext80 ULP** (0 failures > 1 ULP across 300k
-  checks) for transcendentals (`fsin`, `fcos`, `fptan`, `fpatan`, `f2xm1`,
-  `fyl2x`).
+  6-bit exception flags. The transcendentals (`fsin`, `fcos`, `fptan`,
+  `fpatan`, `f2xm1`, `fyl2x`) follow the steps and intermediate roundings of
+  Intel processors, as documented by the Bochs emulator, and give **the same
+  bits and exception flags** as the instructions of an Intel Core i7-14700KF
+  (64 million arguments an instruction, all 4 rounding modes). AMD processors
+  differ from Intel in the last bit of some results.
 - **Performance** (Apple Silicon arm64, AppleClang 21, `-O3 -flto=thin
   -ffp-contract=off -fno-fast-math`, median ns/op across 1024-element arrays):
 
@@ -123,10 +130,10 @@ changing the host floating-point exception flags during those estimates.
 | `add` / `mul` / `div` (64-bit RN) | 3.27 / 1.76 / 4.00 ns | **2.76 / 1.48 / 3.68 ns** | **1.09–1.19×** |
 | `sqrt` (64-bit RN) | 10.45 ns | **5.45 ns** | **1.92×** |
 | `add` / `mul` / `div` (53-bit RN) | 4.08 / 5.96 / 6.58 ns | **3.93 / 2.72 / 4.36 ns** | **1.04–2.19×** |
-| `sin` / `cos` / `tan` | 262 / 264 / 331 ns | **23.6 / 23.6 / 37.4 ns** | **8.8–11.2×** |
-| `f2xm1` / `exp` | 146 / 182 ns | **26.0 / 43.9 ns** | **4.2–5.6×** |
-| `atan2` / `fyl2x` | 138 / 128 ns | **43.0 / 38.0 ns** | **3.2–3.4×** |
-| `asin` / `acos` | 174 / 177 ns | **78.2 / 79.8 ns** | **2.2×** |
+
+The transcendentals since they follow the processor's steps (Apple M6, same
+options): `sin` / `cos` / `tan` 48 / 49 / 79 ns, `atan2` / `fyl2x` 55 / 45 ns,
+`f2xm1` / `exp` 43 / 70 ns, `asin` / `acos` 86 / 87 ns.
 
 ## License
 
