@@ -308,12 +308,143 @@ static int check_certified_ops(void)
     return 0;
 }
 
+/* A number of `bits` significant bits (1 to 53), 2^-4 <= |x| < 2^4. */
+static double rng_short(int bits)
+{
+    const uint64_t r = rng_u64();
+    const uint64_t top = (r >> 11) | (UINT64_C(1) << 52);
+    const double m = (double)(top & ~((UINT64_C(1) << (53 - bits)) - 1u));
+    const double x = ldexp(m, (int)(r & 7u) - 56);
+    return (r & 8u) ? -x : x;
+}
+
+/* Results that fit 64 bits, exact ties of a store, and sums that cancel down to
+ * the product's rounding: decided, and equal to the engine's bit for bit. */
+static int check_exact_results(void)
+{
+    const x87_ctx_t ctx = x87_ctx_default();
+    int short_sums = 0, cancelled = 0;
+    const int trials = 40000;
+    for (int trial = 0; trial < trials; ++trial) {
+        /* Three kinds: products of floats, short numbers near ties, full doubles. */
+        const int kind = trial % 3;
+        const double a = rng_short(kind == 0 ? 24 : 53);
+        const double b = rng_short(kind == 0 ? 24 : kind == 1 ? 3 : 53);
+        const double c = rng_short(kind == 0 ? 24 : 53);
+        const x87_float80_t xp = x87_mul(ctx, x87_load(a), x87_load(b));
+        const x87_float80_t xs = x87_add(ctx, xp, x87_load(c));
+        const x87_float80_t xd = x87_sub(ctx, xp, x87_load(a * b));
+        const x87_cert_dd_t products[2] = {x87_cert_dd_mul_f64(a, b), x87_cert_dd_mul_f64_rounded(a, b)};
+        for (int way = 0; way < 2; ++way) {
+            const x87_cert_dd_t s = x87_cert_dd_add_f64(products[way], c);
+            const x87_cert_dd_t t = x87_cert_dd_add(x87_cert_dd_exact(c), products[way]);
+            const x87_cert_dd_t d = x87_cert_dd_sub_f64(products[way], a * b);
+            double got;
+            float gotf;
+            const bool decided = x87_cert_dd_to_double(s, &got);
+            if (decided && !same_f64_bits(got, x87_to_f64(ctx, xs))) return 1;
+            if (kind != 2) short_sums += decided;
+            if (x87_cert_dd_to_double(t, &got) && !same_f64_bits(got, x87_to_f64(ctx, xs))) return 1;
+            if (x87_cert_dd_to_float(s, &gotf) && !same_f32_bits(gotf, x87_to_f32(ctx, xs))) return 1;
+            const bool rest = x87_cert_dd_to_double(d, &got);
+            if (rest && !same_f64_bits(got, x87_to_f64(ctx, xd))) return 1;
+            if (way == 1) cancelled += rest;
+            if (x87_cert_dd_to_float(d, &gotf) && !same_f32_bits(gotf, x87_to_f32(ctx, xd))) return 1;
+        }
+    }
+    printf("exact results: %d of %d short sums, %d of %d cancelled sums decided\n",
+           short_sums, 2 * (trials - trials / 3), cancelled, trials);
+    return cancelled != trials || short_sums < (2 * (trials - trials / 3)) / 100 * 99;
+}
+
+/* Quotients, roots and products of short numbers fit 64 bits: no error, and the
+ * engine's value. */
+static int check_unrounded_operations(void)
+{
+    const x87_ctx_t ctx = x87_ctx_default();
+    for (int trial = 0; trial < 20000; ++trial) {
+        const double a = rng_short(20), b = rng_short(20), c = rng_short(10);
+        const double ab = a * b, root = fabs(a);
+        const x87_float80_t xq = x87_div(ctx, x87_load(ab), x87_load(b));
+        const x87_float80_t xr = x87_sqrt(ctx, x87_load(a * a));
+        const x87_float80_t xm = x87_mul(ctx, x87_mul(ctx, x87_load(a), x87_load(b)), x87_load(c));
+        const x87_cert_dd_t exact = x87_cert_dd_exact(ab);
+        const double power = ldexp(1.0, trial % 40 - 20);
+        x87_cert_dd_t v[6];
+        v[0] = x87_cert_dd_div_f64(exact, b);
+        if (!x87_cert_dd_div_scalar_by_dd(ab, x87_cert_dd_exact(b), &v[1])) return 1;
+        if (!x87_cert_dd_sqrt(x87_cert_dd_exact(a * a), &v[2])) return 1;
+        v[3] = x87_cert_dd_mul_by_f64(exact, c);
+        v[4] = x87_cert_dd_mul(exact, x87_cert_dd_exact(c));
+        v[5] = x87_cert_dd_recip_f64(power);
+        const x87_float80_t want[6] = {xq, xq, xr, xm, xm, x87_load(1.0 / power)};
+        for (int i = 0; i < 6; ++i) {
+            if (v[i].lo != 0.0 || v[i].err != 0.0 || !same_f64_bits(v[i].hi, x87_to_f64(ctx, want[i]))) {
+                fprintf(stderr, "FAIL cert unrounded operation %d\n", i);
+                return 1;
+            }
+        }
+        if (v[2].hi != root) return 1;
+    }
+    return 0;
+}
+
+/* Stores of values around powers of two: half a unit above one is twice half a
+ * unit below it. */
+static int check_stores_at_powers(void)
+{
+    const x87_ctx_t ctx = x87_ctx_default();
+    int decided = 0;
+    const int trials = 40000;
+    for (int trial = 0; trial < trials; ++trial) {
+        const double power = ldexp((trial & 1) ? 1.0 : -1.0, (int)(rng_u64() % 41u) - 20);
+        const double part = rng_short(53) * rng_unit(); /* up to 16 units of the last place */
+        const double a = power * ldexp(part, (trial & 2) ? -24 : -53), b = 1.0 + ldexp(rng_unit(), -3);
+        const x87_float80_t x = x87_add(ctx, x87_load(power), x87_mul(ctx, x87_load(a), x87_load(b)));
+        const x87_cert_dd_t v = x87_cert_dd_add_f64(x87_cert_dd_mul_f64(a, b), power);
+        double d;
+        float f;
+        const bool ok_d = x87_cert_dd_to_double(v, &d), ok_f = x87_cert_dd_to_float(v, &f);
+        if ((ok_d && !same_f64_bits(d, x87_to_f64(ctx, x))) || (ok_f && !same_f32_bits(f, x87_to_f32(ctx, x)))) {
+            fprintf(stderr, "FAIL cert store at a power of two: %a %a %a\n", power, a, b);
+            return 1;
+        }
+        decided += ok_d + ok_f;
+    }
+    printf("stores at powers of two: %d of %d decided\n", decided, 2 * trials);
+    return decided < 2 * trials / 100 * 99;
+}
+
+/* A store near a rounding midpoint is decided when the bound ends before it, and only then. */
+static int check_stores_at_midpoints(void)
+{
+    for (int trial = 0; trial < 40000; ++trial) {
+        const float f = (float)ldexp(1.0 + rng_unit(), (int)(rng_u64() % 41u) - 20);
+        const float next = nextafterf(f, (trial & 1) ? 0.0f : INFINITY);
+        const double middle = 0.5 * ((double)f + (double)next);
+        const double sign = (trial & 2) ? -1.0 : 1.0;
+        const double dist = fabs((double)next - (double)f) * ldexp(0.5 + 0.4 * rng_unit(), -1 - (int)(rng_u64() % 8u));
+        const double val = sign * (middle + (f < next ? -dist : dist));
+        float out;
+        if (!x87_cert_to_float(val, dist * 0.999, &out) || out != (float)sign * f ||
+            x87_cert_to_float(val, dist * 1.001, &out)) {
+            fprintf(stderr, "FAIL cert store near a midpoint: %a, %a away\n", val, dist);
+            return 1;
+        }
+    }
+    return 0;
+}
+
 int main(void)
 {
     int failures = 0;
     failures += check_rounding_guard();
     failures += check_intermediate_bounds();
     failures += check_certified_ops();
+    failures += check_exact_results();
+    failures += check_unrounded_operations();
+    failures += check_stores_at_powers();
+    failures += check_stores_at_midpoints();
     if (failures != 0) {
         fprintf(stderr, "test_cert: %d failure(s)\n", failures);
         return 1;
