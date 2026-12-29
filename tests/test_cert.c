@@ -54,20 +54,21 @@ static double rng_wide(void)
 
 static bool same_f64_bits(double a, double b)
 {
-    if (isnan(a) && isnan(b)) return true;
     uint64_t ba, bb;
     memcpy(&ba, &a, sizeof(ba));
     memcpy(&bb, &b, sizeof(bb));
-    return ba == bb;
+    /* Ignore NaN payloads but distinguish opposite signs of zero. */
+    const uint64_t infinity = UINT64_C(0x7ff0000000000000);
+    const uint64_t magnitude = UINT64_C(0x7fffffffffffffff);
+    return ba == bb || ((ba & magnitude) > infinity && (bb & magnitude) > infinity);
 }
 
 static bool same_f32_bits(float a, float b)
 {
-    if (isnan(a) && isnan(b)) return true;
     uint32_t ba, bb;
     memcpy(&ba, &a, sizeof(ba));
     memcpy(&bb, &b, sizeof(bb));
-    return ba == bb;
+    return ba == bb || ((ba & 0x7fffffffu) > 0x7f800000u && (bb & 0x7fffffffu) > 0x7f800000u);
 }
 
 static int check_rounding_guard(void)
@@ -110,6 +111,11 @@ static int check_intermediate_bounds(void)
     double d;
     float f;
     int failures = 0;
+    x87_cert_dot_t dot = {0.0, 0.0, 0.0};
+    failures += !x87_cert_dot_add(&dot, -0.0, 1e300);
+    failures += !x87_cert_dot_add(&dot, 1e-300, 0.0);
+    failures += x87_cert_dot_add(&dot, 0.0, (double)INFINITY);
+    failures += x87_cert_dot_add(&dot, (double)NAN, -0.0);
     const double a = ldexp(1.0, -400), b = ldexp(1.0, 400);
     const x87_cert_dd_t square = x87_cert_dd_mul_f64(a, a);
     const x87_cert_dd_t tiny = x87_cert_dd_div_f64(square, b);

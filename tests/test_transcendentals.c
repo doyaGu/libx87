@@ -15,7 +15,6 @@ static bool eq80(x87_float80_t a, x87_float80_t b)
 
 static bool same_f64(double a, double b)
 {
-    if (isnan(a) && isnan(b)) return true;
     uint64_t ba, bb;
     memcpy(&ba, &a, sizeof(ba));
     memcpy(&bb, &b, sizeof(bb));

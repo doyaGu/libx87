@@ -176,8 +176,14 @@ static int check_specials_and_unsupported(void)
     failures += !eq80(x87_div(ctx, unnormal, one), dnan);
     failures += !eq80(x87_sqrt(ctx, unnormal), dnan);
     failures += (x87_compare(unnormal, one) != X87_UNORDERED);
-    failures += !isnan(x87_to_f64(ctx, unnormal));
-    failures += !isnan(x87_to_f32(ctx, unnormal));
+    const double invalid = x87_to_f64(ctx, unnormal);
+    const float invalid_f = x87_to_f32(ctx, unnormal);
+    uint64_t bits64;
+    uint32_t bits32;
+    memcpy(&bits64, &invalid, sizeof(bits64));
+    memcpy(&bits32, &invalid_f, sizeof(bits32));
+    failures += bits64 != UINT64_C(0xfff8000000000000);
+    failures += bits32 != UINT32_C(0xffc00000);
 
     return failures;
 }

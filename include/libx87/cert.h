@@ -567,7 +567,11 @@ X87_CERT_INLINE bool x87_cert_dd_dot4(double a0, double b0, double a1, double b1
 X87_CERT_INLINE bool x87_cert_dot_add(x87_cert_dot_t *sum, double l, double r)
 {
     if (l == 0.0 || r == 0.0) {
-        return isfinite(l) && isfinite(r);
+        /* Classify the other factor without narrowing it to binary32. */
+        const double other = l == 0.0 ? r : l;
+        uint64_t bits;
+        memcpy(&bits, &other, sizeof(bits));
+        return (bits & UINT64_C(0x7fffffffffffffff)) < UINT64_C(0x7ff0000000000000);
     }
     if (!x87_cert_input_safe(l) || !x87_cert_input_safe(r)) return false;
     const x87_cert_pair_t p = x87_cert_two_prod(l, r);
