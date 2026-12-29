@@ -97,7 +97,9 @@ Consume via `add_subdirectory`, `FetchContent` (`GIT_TAG c`),
 `find_package(libx87 CONFIG REQUIRED)`, or `pkg-config libx87`, and link against
 `libx87::x87`.
 
-Keep the host rounding mode at `FE_TONEAREST` throughout certified calculations.
+Keep `FE_TONEAREST` and gradual underflow throughout certified calculations.
+On x86 and Arm, `x87_cert_round_nearest()` rejects modes that flush subnormal
+inputs or results to zero. The software engine needs no control mode changes.
 If a store or vector operation returns `false`, recompute the expression with
 the software engine. Unsafe intermediate products and quotients propagate
 a rejected error bound, including when later operations would rescale them.

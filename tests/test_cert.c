@@ -6,10 +6,6 @@
 #include <libx87/cert.h>
 #include <libx87/x87.h>
 
-#if defined(_MSC_VER) && defined(_M_ARM64)
-#include <intrin.h>
-#endif
-
 #include <fenv.h>
 #include <math.h>
 #include <stdint.h>
@@ -491,7 +487,7 @@ static int check_stores_at_midpoints(void)
     return 0;
 }
 
-static int check_subnormal_inputs(void)
+static int check_subnormal_inputs(bool gradual)
 {
     /* Runtime inputs on both sides of the normal boundary, with both signs. */
     static const volatile struct {
@@ -546,6 +542,41 @@ static int check_subnormal_inputs(void)
             ++failures;
         }
     }
+    double d = 7.0;
+    float f = 7.0f;
+    if (x87_cert_round_nearest() != gradual ||
+        x87_cert_to_double(-0.0, 0.0, 0.0, &d) != gradual ||
+        x87_cert_to_float(-0.0, 0.0, &f) != gradual ||
+        !same_f64_bits(d, gradual ? -0.0 : 7.0) || !same_f32_bits(f, gradual ? -0.0f : 7.0f)) {
+        fprintf(stderr, "FAIL certified signed zero, gradual=%d\n", gradual);
+        ++failures;
+    }
+    const uint64_t bits = cases[1].wide;
+    double tiny;
+    memcpy(&tiny, &bits, sizeof(tiny));
+    d = 7.0;
+    f = 7.0f;
+    if (x87_cert_to_double(tiny, 0.0, 0.0, &d) || x87_cert_to_float(tiny, 0.0, &f) ||
+        d != 7.0 || f != 7.0f) {
+        fprintf(stderr, "FAIL certified subnormal store, gradual=%d\n", gradual);
+        ++failures;
+    }
+#if X87_CERT_NEON || X87_CERT_SSE2
+    /* Zero terms must not hide a flushed source or destination lane. */
+    if (!gradual) {
+        const double source[] = {tiny, 0.0};
+        double target[] = {0.0, tiny};
+#if X87_CERT_NEON
+        const bool accepted = x87_cert_neon_add_scaled_pair(target, source, vdupq_n_f64(1.0));
+#else
+        const bool accepted = x87_cert_sse2_add_scaled_pair(target, source, _mm_set1_pd(1.0));
+#endif
+        if (accepted || !same_f64_bits(target[0], 0.0) || !same_f64_bits(target[1], tiny)) {
+            fprintf(stderr, "FAIL certified pair with flushing enabled\n");
+            ++failures;
+        }
+    }
+#endif
     return failures;
 }
 
@@ -573,7 +604,7 @@ static void write_fpcr(uint64_t fpcr)
 
 static int check_gradual_underflow(void)
 {
-    int (*volatile check)(void) = check_subnormal_inputs;
+    int (*volatile check)(bool) = check_subnormal_inputs;
     int failures = 0;
 #if X87_CERT_NEON
     const uint64_t saved = read_fpcr();
@@ -582,7 +613,7 @@ static int check_gradual_underflow(void)
         const uint64_t control = (saved & ~flush) | (i ? flush : 0);
         write_fpcr(control);
         failures += read_fpcr() != control;
-        failures += check();
+        failures += check(i == 0);
         failures += read_fpcr() != control;
     }
     write_fpcr(saved);
@@ -593,12 +624,12 @@ static int check_gradual_underflow(void)
         const unsigned control = (saved & ~0x8040u) | modes[i];
         _mm_setcsr(control);
         failures += _mm_getcsr() != control;
-        failures += check();
+        failures += check(i == 0);
         failures += ((_mm_getcsr() ^ control) & ~63u) != 0u;
     }
     _mm_setcsr(saved);
 #else
-    failures += check();
+    failures += check(true);
 #endif
     return failures;
 }

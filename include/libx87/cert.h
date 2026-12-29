@@ -1,7 +1,7 @@
 /* libx87/cert.h -- Certified hardware binary64 / double-double fast paths for
  * 80-bit x87 software emulation.
  *
- * Soundness contract:
+ * Rounding requirements:
  *   Every certified helper computes a hardware IEEE-754 value together with a
  *   mathematically rigorous upper bound on |X_x87 - value| under FE_TONEAREST
  *   with FP contraction disabled (-ffp-contract=off -fno-fast-math / /fp:strict;
@@ -9,11 +9,13 @@
  *   when the entire interval [value - bound, value + bound] lies strictly
  *   between adjacent binary64 (or binary32) rounding midpoints in the normal
  *   range, or when err == 0.0: hi + lo is then the x87 value itself, and the
- *   store rounds it as the hardware does, ties and signed zeros included. Any non-default rounding mode, extreme or
- *   subnormal value, non-exact cancellation near zero, or midpoint boundary
- *   returns false so the caller falls back to the 80-bit software engine.
- *   Keep FE_TONEAREST for the entire calculation. A rejected DD intermediate
- *   carries a NaN error bound through subsequent operations to the store.
+ *   store rounds it as the hardware does, ties and signed zeros included.
+ *   Any non-default rounding mode, extreme or subnormal value, non-exact
+ *   cancellation near zero, or midpoint boundary returns false so the caller
+ *   falls back to the 80-bit software engine.
+ *   Keep FE_TONEAREST and gradual underflow for the entire calculation.
+ *   A rejected DD intermediate carries a NaN error bound through subsequent
+ *   operations to the store.
  */
 #ifndef LIBX87_CERT_H
 #define LIBX87_CERT_H
@@ -23,6 +25,10 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include <string.h>
+
+#if defined(_MSC_VER) && (defined(_M_ARM64) || defined(_M_ARM64EC))
+#include <intrin.h>
+#endif
 
 #ifdef __cplusplus
 extern "C" {
@@ -113,16 +119,28 @@ X87_CERT_INLINE x87_cert_dd_t x87_cert_dd_make(double hi, double lo, double err)
     return r;
 }
 
+/* Certified error bounds require round-to-nearest and gradual underflow.
+ * Check both in one read. The control mode must hold for the whole expression. */
 X87_CERT_INLINE bool x87_cert_round_nearest(void)
 {
-#if defined(__aarch64__) && (defined(__clang__) || defined(__GNUC__))
+#if defined(__wasm__)
+    return true;
+#elif defined(__aarch64__) || defined(_M_ARM64) || defined(_M_ARM64EC)
+#if defined(_MSC_VER)
+    const uint64_t fpcr = (uint64_t)_ReadStatusReg(ARM64_FPCR);
+#else
     uint64_t fpcr;
     __asm__ __volatile__("mrs %0, fpcr" : "=r"(fpcr));
-    return ((fpcr >> 22) & 3u) == 0u;
+#endif
+    /* FPCR: FZ, RMode, AH and FIZ (the last two are RES0 before FEAT_AFP). */
+    return (fpcr & 0x01c00003u) == 0u;
+#elif defined(__arm__) && defined(__ARM_FP)
+    uint32_t fpscr;
+    __asm__ __volatile__("vmrs %0, fpscr" : "=r"(fpscr));
+    return (fpscr & 0x01c00000u) == 0u;
 #elif X87_CERT_SSE2
-    return (_mm_getcsr() & 0x6000u) == 0u;
-#elif defined(__EMSCRIPTEN__)
-    return true;
+    /* MXCSR: FTZ, RC and DAZ. */
+    return (_mm_getcsr() & 0xe040u) == 0u;
 #else
     return fegetround() == FE_TONEAREST;
 #endif
@@ -603,8 +621,8 @@ X87_CERT_INLINE x87_cert_dd_t x87_cert_dot_finish(const x87_cert_dot_t *sum, int
 static inline bool x87_cert_dd_dot_forward(const double *left, const double *right, int count,
                                            x87_cert_dd_t *out)
 {
-    if (!x87_cert_round_nearest()) return false;
     if (count < 0 || count > X87_CERT_DOT_MAX_COUNT) return false;
+    if (!x87_cert_round_nearest()) return false;
     x87_cert_dot_t sum = {0.0, 0.0, 0.0};
     for (int i = 0; i < count; ++i) {
         if (!x87_cert_dot_add(&sum, left[i], right[i])) return false;
@@ -617,8 +635,8 @@ static inline bool x87_cert_dd_dot_forward(const double *left, const double *rig
 static inline bool x87_cert_dd_dot_backward(const double *left, const double *right, int count,
                                             x87_cert_dd_t *out)
 {
-    if (!x87_cert_round_nearest()) return false;
     if (count < 0 || count > X87_CERT_DOT_MAX_COUNT) return false;
+    if (!x87_cert_round_nearest()) return false;
     x87_cert_dot_t sum = {0.0, 0.0, 0.0};
     for (int i = count - 1; i >= 0; --i) {
         if (!x87_cert_dot_add(&sum, left[i], right[i])) return false;
@@ -631,8 +649,8 @@ static inline bool x87_cert_dd_dot_backward(const double *left, const double *ri
 static inline bool x87_cert_dd_dot_indexed(const double *left, const double *right,
                                            const int *indices, int count, x87_cert_dd_t *out)
 {
-    if (!x87_cert_round_nearest()) return false;
     if (count < 0 || count > X87_CERT_DOT_MAX_COUNT) return false;
+    if (!x87_cert_round_nearest()) return false;
     x87_cert_dot_t sum = {0.0, 0.0, 0.0};
     for (int i = 0; i < count; ++i) {
         const int idx = indices[i];
