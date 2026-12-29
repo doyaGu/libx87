@@ -532,6 +532,19 @@ static int check_subnormal_inputs(void)
             fprintf(stderr, "FAIL subnormal load, case %u\n", i);
             ++failures;
         }
+        /* Only signed zero lies inside the allowed input range here. */
+        if (x87_cert_input_safe_f32(f) != (k == 0) ||
+            x87_cert_input_safe(d) != (k == 0)) {
+            fprintf(stderr, "FAIL certified input range, case %u\n", i);
+            ++failures;
+        }
+        x87_cert_dot_t sum = {1.0, 0.0, 1.0};
+        if (x87_cert_dot_add(&sum, d, 1.0) != (k == 0) ||
+            x87_cert_dot_add(&sum, 1.0, d) != (k == 0) ||
+            sum.hi != 1.0 || sum.lo != 0.0 || sum.mag != 1.0) {
+            fprintf(stderr, "FAIL dot product zero term, case %u\n", i);
+            ++failures;
+        }
     }
     return failures;
 }

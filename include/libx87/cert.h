@@ -128,19 +128,28 @@ X87_CERT_INLINE bool x87_cert_round_nearest(void)
 #endif
 }
 
-/* Pure-FP range guard (zero FP<->GPR moves). Rejects NaN, Inf, and subnormals.
- * For any two safe inputs, a * b and fma(a, b, -p) cannot overflow or underflow
- * into subnormals, so TwoProd is exact in R. */
+/* Test the magnitude bits so DAZ cannot admit a subnormal as zero.
+ * For safe inputs, a * b and fma(a, b, -p) stay in range for TwoProd. */
 X87_CERT_INLINE bool x87_cert_input_safe(double x)
 {
-    const double ax = fabs(x);
-    return x == 0.0 || (ax >= X87_CERT_F64_IN_MIN && ax <= X87_CERT_F64_IN_MAX);
+    const double min_value = X87_CERT_F64_IN_MIN, max_value = X87_CERT_F64_IN_MAX;
+    uint64_t bits, lower, upper;
+    memcpy(&bits, &x, sizeof(bits));
+    memcpy(&lower, &min_value, sizeof(lower));
+    memcpy(&upper, &max_value, sizeof(upper));
+    bits &= UINT64_C(0x7fffffffffffffff);
+    return bits == 0 || bits - lower <= upper - lower;
 }
 
 X87_CERT_INLINE bool x87_cert_input_safe_f32(float x)
 {
-    const float ax = fabsf(x);
-    return x == 0.0f || (ax >= X87_CERT_F32_IN_MIN && ax <= X87_CERT_F32_IN_MAX);
+    const float min_value = X87_CERT_F32_IN_MIN, max_value = X87_CERT_F32_IN_MAX;
+    uint32_t bits, lower, upper;
+    memcpy(&bits, &x, sizeof(bits));
+    memcpy(&lower, &min_value, sizeof(lower));
+    memcpy(&upper, &max_value, sizeof(upper));
+    bits &= 0x7fffffffu;
+    return bits == 0 || bits - lower <= upper - lower;
 }
 
 /* Knuth TwoSum: exact in R whenever a + b does not overflow. */
@@ -566,13 +575,14 @@ X87_CERT_INLINE bool x87_cert_dd_dot4(double a0, double b0, double a1, double b1
 /* Adds l * r; false if a term is unsafe (a zero term must still be finite). */
 X87_CERT_INLINE bool x87_cert_dot_add(x87_cert_dot_t *sum, double l, double r)
 {
-    if (l == 0.0 || r == 0.0) {
-        /* Classify the other factor without narrowing it to binary32. */
-        const double other = l == 0.0 ? r : l;
-        uint64_t bits;
-        memcpy(&bits, &other, sizeof(bits));
-        return (bits & UINT64_C(0x7fffffffffffffff)) < UINT64_C(0x7ff0000000000000);
-    }
+    /* A zero factor permits any finite partner. DAZ must not turn a
+     * nonzero term into a zero term before the range checks. */
+    uint64_t a, b;
+    memcpy(&a, &l, sizeof(a));
+    memcpy(&b, &r, sizeof(b));
+    a &= UINT64_C(0x7fffffffffffffff);
+    b &= UINT64_C(0x7fffffffffffffff);
+    if (!a || !b) return (a | b) < UINT64_C(0x7ff0000000000000);
     if (!x87_cert_input_safe(l) || !x87_cert_input_safe(r)) return false;
     const x87_cert_pair_t p = x87_cert_two_prod(l, r);
     const x87_cert_pair_t s = x87_cert_two_sum(sum->hi, p.hi);
