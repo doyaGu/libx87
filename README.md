@@ -9,14 +9,11 @@ Values use an explicit 64-bit significand and 16-bit sign/exponent
 `x87_to_bytes`/`x87_from_bytes` for the 10-byte little-endian x87 memory format;
 struct tail padding is never serialized.
 
-> **Branch note:** This `c` branch is a clean-room, MIT-licensed pure-C
-> implementation (3 translation units, ~83 KiB static archive, zero third-party
-> dependencies). For the original C++11 wrapper over Bochs SoftFloat3e, see the
-> `main` branch.
->
-> One part is not clean-room: the order of the steps and the polynomial
-> coefficients of the transcendentals are taken from the Bochs sources (no code
-> is copied); see `src/trans.c`.
+> The `c` branch is a standalone, MIT-licensed C implementation. The arithmetic
+> was developed independently. The transcendental functions follow the operation
+> order and use polynomial coefficients documented in the Bochs FPU sources by
+> Stanislav Shwartsman. See `src/trans.c` for details.
+> The original C++11 wrapper over Bochs SoftFloat3e lives on `main`.
 
 ## Features
 
@@ -33,9 +30,10 @@ struct tail padding is never serialized.
 - **Two layered C APIs** in `<libx87/x87.h>` (library builds as C11/C17; public
   headers compile cleanly under strict C99/C11/C17 and C++11+):
   - **Stateless fast-value API (`x87_ctx_t`)**: passed by value with zero side
-    effects, inline 64-bit RN normal/zero fast paths (`add`, `sub`, `mul`,
-    `div`, `sqrt`, `load`/`store`), and C11/C17 `_Generic` register helpers
-    (`x87_load`, `x87_store`, `x87_load3`).
+    effects. Inline arithmetic handles normal and zero operands at 24, 53
+    and 64 bits with nearest-even rounding. Binary32 and binary64 stores
+    support all four rounding modes. C11/C17 also provides `_Generic`
+    register helpers (`x87_load`, `x87_store`, `x87_load3`).
   - **Stateful context API (`x87_state_t`)**: owns precision, rounding,
     accumulated 6-bit IEEE-754/x87 exception flags (`INVALID`, `DENORMAL`,
     `DIVBYZERO`, `OVERFLOW`, `UNDERFLOW`, `INEXACT`), quiet vs. signaling
