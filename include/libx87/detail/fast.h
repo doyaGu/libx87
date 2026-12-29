@@ -1,5 +1,5 @@
-/* libx87/detail/fast.h -- Inline integer fast paths for 64-bit nearest-even
- * x87 extended-precision arithmetic on normal and zero operands.
+/* libx87/detail/fast.h -- Inline integer fast paths for nearest-even
+ * x87 arithmetic and all four store rounding modes on normals and zeros.
  *
  * Included by <libx87/x87.h> after x87_float80_t is defined.
  * Each helper returns true if it handled the operation exactly (setting
@@ -219,16 +219,20 @@ X87_INLINE bool x87_fast_load_f64(double v, x87_float80_t *out)
     return true;
 }
 
-X87_INLINE bool x87_fast_narrow(x87_float80_t v, int bits, int bias, int maximum,
-                                   uint64_t *mantissa_out, int *exp_out, bool *inexact_out)
+X87_INLINE bool x87_fast_narrow(uint8_t round, x87_float80_t v, int bits, int bias, int maximum,
+                                uint64_t *mantissa_out, int *exp_out, bool *inexact_out)
 {
     if (!x87_fast_is_normal(v)) return false;
     int biased = (int)(v.se & 0x7fffu) - 0x3fff + bias;
     if (biased <= 0) return false;
     uint64_t kept = v.sig >> (64 - bits);
     const uint64_t rest = v.sig << bits;
-    const uint64_t half = UINT64_C(1) << 63;
-    kept += (uint64_t)(rest > half) | ((uint64_t)(rest == half) & kept);
+    if (round == X87_ROUND_NEAREST) {
+        const uint64_t half = UINT64_C(1) << 63;
+        kept += (uint64_t)(rest > half) | ((uint64_t)(rest == half) & kept);
+    } else if (rest != 0u && round == ((v.se & 0x8000u) ? X87_ROUND_DOWN : X87_ROUND_UP)) {
+        ++kept;
+    }
     if (kept >> bits) {
         kept >>= 1;
         ++biased;
@@ -240,7 +244,7 @@ X87_INLINE bool x87_fast_narrow(x87_float80_t v, int bits, int bias, int maximum
     return true;
 }
 
-X87_INLINE bool x87_fast_store_f32(x87_float80_t v, float *out, bool *inexact_out)
+X87_INLINE bool x87_fast_store_f32(uint8_t round, x87_float80_t v, float *out, bool *inexact_out)
 {
     if (x87_fast_is_zero(v)) {
         const uint32_t bits = (uint32_t)(v.se >> 15) << 31;
@@ -249,17 +253,15 @@ X87_INLINE bool x87_fast_store_f32(x87_float80_t v, float *out, bool *inexact_ou
     }
     uint64_t mantissa;
     int exp;
-    bool rounded = false;
-    if (!x87_fast_narrow(v, 24, 127, 0xff, &mantissa, &exp, &rounded)) return false;
+    if (!x87_fast_narrow(round, v, 24, 127, 0xff, &mantissa, &exp, inexact_out)) return false;
     const uint32_t bits = ((uint32_t)(v.se >> 15) << 31) |
                           ((uint32_t)exp << 23) |
                           (uint32_t)(mantissa & 0x7fffffu);
     memcpy(out, &bits, sizeof(bits));
-    if (inexact_out && rounded) *inexact_out = true;
     return true;
 }
 
-X87_INLINE bool x87_fast_store_f64(x87_float80_t v, double *out, bool *inexact_out)
+X87_INLINE bool x87_fast_store_f64(uint8_t round, x87_float80_t v, double *out, bool *inexact_out)
 {
     if (x87_fast_is_zero(v)) {
         const uint64_t bits = (uint64_t)(v.se >> 15) << 63;
@@ -268,13 +270,11 @@ X87_INLINE bool x87_fast_store_f64(x87_float80_t v, double *out, bool *inexact_o
     }
     uint64_t mantissa;
     int exp;
-    bool rounded = false;
-    if (!x87_fast_narrow(v, 53, 1023, 0x7ff, &mantissa, &exp, &rounded)) return false;
+    if (!x87_fast_narrow(round, v, 53, 1023, 0x7ff, &mantissa, &exp, inexact_out)) return false;
     const uint64_t bits = ((uint64_t)(v.se >> 15) << 63) |
                           ((uint64_t)exp << 52) |
                           (mantissa & UINT64_C(0xfffffffffffff));
     memcpy(out, &bits, sizeof(bits));
-    if (inexact_out && rounded) *inexact_out = true;
     return true;
 }
 

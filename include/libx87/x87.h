@@ -220,14 +220,14 @@ X87_INLINE x87_float80_t x87_from_f64(double v)
 X87_INLINE float x87_to_f32(x87_ctx_t ctx, x87_float80_t a)
 {
     float r;
-    if (ctx.round == X87_ROUND_NEAREST && x87_fast_store_f32(a, &r, NULL)) return r;
+    if (x87_fast_store_f32(ctx.round, a, &r, NULL)) return r;
     return x87_to_f32_slow(ctx, x87_from_bits(a.se, a.sig));
 }
 
 X87_INLINE double x87_to_f64(x87_ctx_t ctx, x87_float80_t a)
 {
     double r;
-    if (ctx.round == X87_ROUND_NEAREST && x87_fast_store_f64(a, &r, NULL)) return r;
+    if (x87_fast_store_f64(ctx.round, a, &r, NULL)) return r;
     return x87_to_f64_slow(ctx, x87_from_bits(a.se, a.sig));
 }
 
@@ -355,7 +355,7 @@ X87_INLINE x87_float80_t x87_state_load_f32(x87_state_t *st, float v)
     if (st->native_arithmetic && x87_state_use_native(st)) return x87_native_load_f32(v);
 #endif
     x87_float80_t r;
-    if (st->ctx.fast_64rn && x87_fast_load_f32(v, &r)) return x87_from_bits(r.se, r.sig);
+    if (x87_fast_load_f32(v, &r)) return x87_from_bits(r.se, r.sig);
     r = x87_state_load_f32_slow(st, v);
     return x87_from_bits(r.se, r.sig);
 }
@@ -366,7 +366,7 @@ X87_INLINE x87_float80_t x87_state_load_f64(x87_state_t *st, double v)
     if (st->native_arithmetic && x87_state_use_native(st)) return x87_native_load_f64(v);
 #endif
     x87_float80_t r;
-    if (st->ctx.fast_64rn && x87_fast_load_f64(v, &r)) return x87_from_bits(r.se, r.sig);
+    if (x87_fast_load_f64(v, &r)) return x87_from_bits(r.se, r.sig);
     r = x87_state_load_f64_slow(st, v);
     return x87_from_bits(r.se, r.sig);
 }
@@ -377,7 +377,7 @@ X87_INLINE float x87_state_store_f32(x87_state_t *st, x87_float80_t a)
     if (st->native_arithmetic && x87_state_use_native(st)) return x87_native_store_f32(a);
 #endif
     float r;
-    if (st->ctx.fast_64rn && x87_fast_store_f32(a, &r, &st->fast_inexact)) return r;
+    if (x87_fast_store_f32(st->ctx.round, a, &r, &st->fast_inexact)) return r;
     return x87_state_store_f32_slow(st, x87_from_bits(a.se, a.sig));
 }
 
@@ -387,7 +387,7 @@ X87_INLINE double x87_state_store_f64(x87_state_t *st, x87_float80_t a)
     if (st->native_arithmetic && x87_state_use_native(st)) return x87_native_store_f64(a);
 #endif
     double r;
-    if (st->ctx.fast_64rn && x87_fast_store_f64(a, &r, &st->fast_inexact)) return r;
+    if (x87_fast_store_f64(st->ctx.round, a, &r, &st->fast_inexact)) return r;
     return x87_state_store_f64_slow(st, x87_from_bits(a.se, a.sig));
 }
 

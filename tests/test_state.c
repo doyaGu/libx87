@@ -37,6 +37,56 @@ static int check_add_alignment(void)
     return failures;
 }
 
+static const x87_prec_t precisions[] = { X87_PREC_24, X87_PREC_53, X87_PREC_64 };
+
+/* Round the register to memory, then reload with a clean exception state. */
+static int check_stores(x87_state_t fast, x87_float80_t a)
+{
+    x87_state_t slow = fast;
+    int failures = 0;
+    const float f = x87_state_store_f32(&fast, a), f_ref = x87_state_store_f32_slow(&slow, a);
+    failures += memcmp(&f, &f_ref, sizeof(f)) != 0;
+    failures += x87_state_get_exceptions(&fast) != x87_state_get_exceptions(&slow);
+    x87_state_clear_exceptions(&fast);
+    x87_state_clear_exceptions(&slow);
+    failures += !eq80(x87_state_load_f32(&fast, f), x87_state_load_f32_slow(&slow, f_ref));
+    failures += x87_state_get_exceptions(&fast) != x87_state_get_exceptions(&slow);
+
+    x87_state_clear_exceptions(&fast);
+    x87_state_clear_exceptions(&slow);
+    const double d = x87_state_store_f64(&fast, a), d_ref = x87_state_store_f64_slow(&slow, a);
+    failures += memcmp(&d, &d_ref, sizeof(d)) != 0;
+    failures += x87_state_get_exceptions(&fast) != x87_state_get_exceptions(&slow);
+    x87_state_clear_exceptions(&fast);
+    x87_state_clear_exceptions(&slow);
+    failures += !eq80(x87_state_load_f64(&fast, d), x87_state_load_f64_slow(&slow, d_ref));
+    failures += x87_state_get_exceptions(&fast) != x87_state_get_exceptions(&slow);
+    return failures;
+}
+
+static int check_float_conversions(void)
+{
+    /* Include signed zero, the smallest subnormal and the normal boundary
+     * of each memory format, as well as values halfway between stores. */
+    const uint64_t top = UINT64_C(1) << 63;
+    const int exponents[] = { -1075, -1074, -1023, -1022, -150, -149, -127, -126, 0, 127, 128, 1023, 1024 };
+    const uint64_t tails[] = { 0, 1, 0x400u, UINT64_C(1) << 39, UINT64_MAX };
+    int failures = 0;
+    for (unsigned mode = 0; mode < 12; ++mode) {
+        x87_state_t st;
+        x87_state_init(&st, precisions[mode % 3], (x87_round_t)(mode / 3));
+        failures += check_stores(st, x87_from_bits(0x8000u, 0));
+        for (unsigned i = 0; i < sizeof(exponents) / sizeof(exponents[0]); ++i) {
+            for (unsigned j = 0; j < sizeof(tails) / sizeof(tails[0]); ++j) {
+                const x87_float80_t v = x87_from_bits((uint16_t)(0x3fff + exponents[i]), top | tails[j]);
+                failures += check_stores(st, v);
+                failures += check_stores(st, x87_neg(v));
+            }
+        }
+    }
+    return failures;
+}
+
 static int check_float_products(void)
 {
     const uint32_t bits[] = { 0u, 0x80000000u, 1u, 0x00800000u, 0x3f800001u,
@@ -48,10 +98,9 @@ static int check_float_products(void)
             float a, b;
             memcpy(&a, &bits[i], sizeof(a));
             memcpy(&b, &bits[j], sizeof(b));
-            for (int mode = 0; mode < 2; ++mode) {
+            for (unsigned mode = 0; mode < 12; ++mode) {
                 x87_state_t fast, slow;
-                x87_state_init(&fast, mode ? X87_PREC_24 : X87_PREC_64,
-                               mode ? X87_ROUND_UP : X87_ROUND_NEAREST);
+                x87_state_init(&fast, precisions[mode % 3], (x87_round_t)(mode / 3));
                 slow = fast;
                 const x87_float80_t x = x87_state_load_f32_slow(&slow, a);
                 const x87_float80_t y = x87_state_load_f32_slow(&slow, b);
@@ -201,6 +250,7 @@ int main(void)
     failures += !isnan(x87_multiply_float(0.0f, INFINITY));
     failures += !eq80(x87_state_exp(&st, zero), one);
     failures += check_add_alignment();
+    failures += check_float_conversions();
     failures += check_float_products();
     failures += check_exp_limits();
 #if defined(_MSC_VER) && defined(_M_IX86)
