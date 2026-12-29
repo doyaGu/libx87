@@ -241,7 +241,8 @@ X87_INLINE x87_rel_t x87_compare(x87_float80_t a, x87_float80_t b)
 X87_INLINE x87_float80_t x87_add(x87_ctx_t ctx, x87_float80_t a, x87_float80_t b)
 {
     x87_float80_t r;
-    if (ctx.fast_64rn && x87_fast_add(a, b, 0u, &r, NULL)) return x87_from_bits(r.se, r.sig);
+    if (ctx.round == X87_ROUND_NEAREST && x87_fast_add(ctx.prec, a, b, 0u, &r, NULL))
+        return x87_from_bits(r.se, r.sig);
     r = x87_add_slow(ctx, x87_from_bits(a.se, a.sig), x87_from_bits(b.se, b.sig), 0u);
     return x87_from_bits(r.se, r.sig);
 }
@@ -249,7 +250,8 @@ X87_INLINE x87_float80_t x87_add(x87_ctx_t ctx, x87_float80_t a, x87_float80_t b
 X87_INLINE x87_float80_t x87_sub(x87_ctx_t ctx, x87_float80_t a, x87_float80_t b)
 {
     x87_float80_t r;
-    if (ctx.fast_64rn && x87_fast_add(a, b, 1u, &r, NULL)) return x87_from_bits(r.se, r.sig);
+    if (ctx.round == X87_ROUND_NEAREST && x87_fast_add(ctx.prec, a, b, 1u, &r, NULL))
+        return x87_from_bits(r.se, r.sig);
     r = x87_add_slow(ctx, x87_from_bits(a.se, a.sig), x87_from_bits(b.se, b.sig), 1u);
     return x87_from_bits(r.se, r.sig);
 }
@@ -257,7 +259,8 @@ X87_INLINE x87_float80_t x87_sub(x87_ctx_t ctx, x87_float80_t a, x87_float80_t b
 X87_INLINE x87_float80_t x87_mul(x87_ctx_t ctx, x87_float80_t a, x87_float80_t b)
 {
     x87_float80_t r;
-    if (ctx.fast_64rn && x87_fast_mul(a, b, &r, NULL)) return x87_from_bits(r.se, r.sig);
+    if (ctx.round == X87_ROUND_NEAREST && x87_fast_mul(ctx.prec, a, b, &r, NULL))
+        return x87_from_bits(r.se, r.sig);
     r = x87_mul_slow(ctx, x87_from_bits(a.se, a.sig), x87_from_bits(b.se, b.sig));
     return x87_from_bits(r.se, r.sig);
 }
@@ -265,7 +268,8 @@ X87_INLINE x87_float80_t x87_mul(x87_ctx_t ctx, x87_float80_t a, x87_float80_t b
 X87_INLINE x87_float80_t x87_div(x87_ctx_t ctx, x87_float80_t a, x87_float80_t b)
 {
     x87_float80_t r;
-    if (ctx.fast_64rn && x87_fast_div(a, b, &r, NULL)) return x87_from_bits(r.se, r.sig);
+    if (ctx.round == X87_ROUND_NEAREST && x87_fast_div(ctx.prec, a, b, &r, NULL))
+        return x87_from_bits(r.se, r.sig);
     r = x87_div_slow(ctx, x87_from_bits(a.se, a.sig), x87_from_bits(b.se, b.sig));
     return x87_from_bits(r.se, r.sig);
 }
@@ -273,7 +277,8 @@ X87_INLINE x87_float80_t x87_div(x87_ctx_t ctx, x87_float80_t a, x87_float80_t b
 X87_INLINE x87_float80_t x87_sqrt(x87_ctx_t ctx, x87_float80_t a)
 {
     x87_float80_t r;
-    if (ctx.fast_64rn && x87_fast_sqrt(a, &r, NULL)) return x87_from_bits(r.se, r.sig);
+    if (ctx.round == X87_ROUND_NEAREST && x87_fast_sqrt(ctx.prec, a, &r, NULL))
+        return x87_from_bits(r.se, r.sig);
     r = x87_sqrt_slow(ctx, x87_from_bits(a.se, a.sig));
     return x87_from_bits(r.se, r.sig);
 }
@@ -392,7 +397,8 @@ X87_INLINE x87_float80_t x87_state_add(x87_state_t *st, x87_float80_t a, x87_flo
     if (st->native_arithmetic && x87_state_use_native(st)) return x87_native_add(a, b);
 #endif
     x87_float80_t r;
-    if (st->ctx.fast_64rn && x87_fast_add(a, b, 0u, &r, &st->fast_inexact)) return x87_from_bits(r.se, r.sig);
+    if (st->ctx.round == X87_ROUND_NEAREST && x87_fast_add(st->ctx.prec, a, b, 0u, &r, &st->fast_inexact))
+        return x87_from_bits(r.se, r.sig);
     r = x87_state_add_slow(st, x87_from_bits(a.se, a.sig), x87_from_bits(b.se, b.sig), 0u);
     return x87_from_bits(r.se, r.sig);
 }
@@ -403,7 +409,8 @@ X87_INLINE x87_float80_t x87_state_sub(x87_state_t *st, x87_float80_t a, x87_flo
     if (st->native_arithmetic && x87_state_use_native(st)) return x87_native_sub(a, b);
 #endif
     x87_float80_t r;
-    if (st->ctx.fast_64rn && x87_fast_add(a, b, 1u, &r, &st->fast_inexact)) return x87_from_bits(r.se, r.sig);
+    if (st->ctx.round == X87_ROUND_NEAREST && x87_fast_add(st->ctx.prec, a, b, 1u, &r, &st->fast_inexact))
+        return x87_from_bits(r.se, r.sig);
     r = x87_state_add_slow(st, x87_from_bits(a.se, a.sig), x87_from_bits(b.se, b.sig), 1u);
     return x87_from_bits(r.se, r.sig);
 }
@@ -414,7 +421,8 @@ X87_INLINE x87_float80_t x87_state_mul(x87_state_t *st, x87_float80_t a, x87_flo
     if (st->native_arithmetic && x87_state_use_native(st)) return x87_native_mul(a, b);
 #endif
     x87_float80_t r;
-    if (st->ctx.fast_64rn && x87_fast_mul(a, b, &r, &st->fast_inexact)) return x87_from_bits(r.se, r.sig);
+    if (st->ctx.round == X87_ROUND_NEAREST && x87_fast_mul(st->ctx.prec, a, b, &r, &st->fast_inexact))
+        return x87_from_bits(r.se, r.sig);
     r = x87_state_mul_slow(st, x87_from_bits(a.se, a.sig), x87_from_bits(b.se, b.sig));
     return x87_from_bits(r.se, r.sig);
 }
@@ -423,7 +431,7 @@ X87_INLINE x87_float80_t x87_state_mul(x87_state_t *st, x87_float80_t a, x87_flo
 X87_INLINE x87_float80_t x87_state_mul_f32(x87_state_t *st, float a, float b)
 {
     x87_float80_t x, y;
-    if (!st->native_arithmetic && st->ctx.fast_64rn &&
+    if (!st->native_arithmetic && st->ctx.prec != X87_PREC_24 &&
         x87_fast_load_f32(a, &x) && x87_fast_load_f32(b, &y)) {
         const unsigned sign = (x.se ^ y.se) & 0x8000u;
         if (!x.sig || !y.sig) return x87_from_bits((uint16_t)sign, 0u);
@@ -444,7 +452,8 @@ X87_INLINE x87_float80_t x87_state_div(x87_state_t *st, x87_float80_t a, x87_flo
     if (st->native_arithmetic && x87_state_use_native(st)) return x87_native_div(a, b);
 #endif
     x87_float80_t r;
-    if (st->ctx.fast_64rn && x87_fast_div(a, b, &r, &st->fast_inexact)) return x87_from_bits(r.se, r.sig);
+    if (st->ctx.round == X87_ROUND_NEAREST && x87_fast_div(st->ctx.prec, a, b, &r, &st->fast_inexact))
+        return x87_from_bits(r.se, r.sig);
     r = x87_state_div_slow(st, x87_from_bits(a.se, a.sig), x87_from_bits(b.se, b.sig));
     return x87_from_bits(r.se, r.sig);
 }
@@ -455,7 +464,8 @@ X87_INLINE x87_float80_t x87_state_sqrt(x87_state_t *st, x87_float80_t a)
     if (st->native_arithmetic && x87_state_use_native(st)) return x87_native_sqrt(a);
 #endif
     x87_float80_t r;
-    if (st->ctx.fast_64rn && x87_fast_sqrt(a, &r, &st->fast_inexact)) return x87_from_bits(r.se, r.sig);
+    if (st->ctx.round == X87_ROUND_NEAREST && x87_fast_sqrt(st->ctx.prec, a, &r, &st->fast_inexact))
+        return x87_from_bits(r.se, r.sig);
     r = x87_state_sqrt_slow(st, x87_from_bits(a.se, a.sig));
     return x87_from_bits(r.se, r.sig);
 }

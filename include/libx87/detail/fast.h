@@ -160,14 +160,24 @@ X87_INLINE bool x87_fast_is_simple(x87_float80_t v)
     return x87_fast_is_normal(v) || x87_fast_is_zero(v);
 }
 
-X87_INLINE bool x87_fast_round_pack(unsigned sign, int exp, uint64_t sig, uint64_t rest,
-                                       x87_float80_t *out, bool *inexact_out)
+X87_INLINE bool x87_fast_round_pack(unsigned prec, unsigned sign, int exp, uint64_t sig, uint64_t rest,
+                                    x87_float80_t *out, bool *inexact_out)
 {
     if (exp <= 0) return false;
-    const uint64_t half = UINT64_C(1) << 63;
-    const uint64_t up = (uint64_t)(rest > half) | ((uint64_t)(rest == half) & sig);
-    sig += up;
-    const uint64_t carry = (uint64_t)(sig == 0u) & up;
+    if (prec == X87_PREC_64) {
+        const uint64_t half = UINT64_C(1) << 63;
+        sig += (uint64_t)(rest > half) | ((uint64_t)(rest == half) & sig);
+    } else {
+        /* Round the full product or aligned sum once. The lower word breaks
+         * ties even when the high word ends exactly on a midpoint. */
+        if (prec != X87_PREC_24 && prec != X87_PREC_53) return false;
+        const uint64_t unit = UINT64_C(1) << (64u - prec);
+        const uint64_t mask = unit - 1u;
+        const uint64_t up = (uint64_t)((sig & unit) != 0u) | (uint64_t)(rest != 0u);
+        rest |= sig & mask;
+        sig = (sig + (mask >> 1) + up) & ~mask;
+    }
+    const uint64_t carry = (uint64_t)(sig == 0u);
     sig |= carry << 63;
     exp += (int)carry;
     if (exp >= 0x7fff) return false;
@@ -269,35 +279,30 @@ X87_INLINE bool x87_fast_store_f64(x87_float80_t v, double *out, bool *inexact_o
 }
 
 /* The leading bit of a product is in position 126 or 127. */
-X87_INLINE bool x87_fast_normalize(unsigned sign, int exp, uint64_t hi, uint64_t lo,
-                                      x87_float80_t *out, bool *inexact_out)
+X87_INLINE bool x87_fast_normalize(unsigned prec, unsigned sign, int exp, uint64_t hi, uint64_t lo,
+                                   x87_float80_t *out, bool *inexact_out)
 {
     const unsigned carry = (unsigned)(hi >> 63);
     const uint64_t sig = x87_fast_select(carry != 0u, hi, (hi << 1) | (lo >> 63));
     const uint64_t rest = x87_fast_select(carry != 0u, lo, lo << 1);
-    return x87_fast_round_pack(sign, exp + (int)carry, sig, rest, out, inexact_out);
+    return x87_fast_round_pack(prec, sign, exp + (int)carry, sig, rest, out, inexact_out);
 }
 
-X87_INLINE bool x87_fast_add(x87_float80_t a, x87_float80_t b, unsigned neg_b,
-                                x87_float80_t *out, bool *inexact_out)
+X87_INLINE bool x87_fast_add(unsigned prec, x87_float80_t a, x87_float80_t b, unsigned neg_b,
+                             x87_float80_t *out, bool *inexact_out)
 {
     const uint16_t a_se = a.se;
     const uint16_t b_se = (uint16_t)(b.se ^ (neg_b << 15));
     if (!x87_fast_is_normal(a) || !x87_fast_is_normal(b)) {
         if (!x87_fast_is_simple(a) || !x87_fast_is_simple(b)) return false;
-        if (x87_fast_is_zero(b)) {
-            if (x87_fast_is_zero(a)) {
-                out->sig = 0u;
-                out->se = (uint16_t)(a_se & b_se & 0x8000u);
-            } else {
-                out->sig = a.sig;
-                out->se = a_se;
-            }
-        } else {
-            out->sig = b.sig;
-            out->se = b_se;
+        if (x87_fast_is_zero(a) && x87_fast_is_zero(b)) {
+            out->sig = 0u;
+            out->se = (uint16_t)(a_se & b_se & 0x8000u);
+            return true;
         }
-        return true;
+        /* Adding zero still rounds an extended operand to the selected precision. */
+        const uint16_t se = a.sig ? a_se : b_se;
+        return x87_fast_round_pack(prec, se >> 15, se & 0x7fff, a.sig | b.sig, 0u, out, inexact_out);
     }
 
     const int a_exp = (int)(a_se & 0x7fffu);
@@ -313,7 +318,7 @@ X87_INLINE bool x87_fast_add(x87_float80_t a, x87_float80_t b, unsigned neg_b,
     const int gap = big_exp - lesser_exp;
 
     /* Even below a power of two, a gap above 65 is less than half an ulp. */
-    if (gap > 65) {
+    if (prec == X87_PREC_64 && gap > 65) {
         out->sig = big_sig;
         out->se = swap ? b_se : a_se;
         if (inexact_out) *inexact_out = true;
@@ -332,7 +337,7 @@ X87_INLINE bool x87_fast_add(x87_float80_t a, x87_float80_t b, unsigned neg_b,
         const uint64_t sig = x87_fast_select(carry, (UINT64_C(1) << 63) | (sum >> 1), sum);
         /* The shifted-out bit is the midpoint and any lower bit breaks the tie. */
         const uint64_t rest = x87_fast_select(carry, (sum << 63) | (uint64_t)(aligned.lo != 0u), aligned.lo);
-        return x87_fast_round_pack(sign, big_exp + (int)carry, sig, rest, out, inexact_out);
+        return x87_fast_round_pack(prec, sign, big_exp + (int)carry, sig, rest, out, inexact_out);
     }
 
     uint64_t lo = 0u - aligned.lo;
@@ -355,11 +360,11 @@ X87_INLINE bool x87_fast_add(x87_float80_t a, x87_float80_t b, unsigned neg_b,
 #endif
         lo <<= shift;
     }
-    return x87_fast_round_pack(sign, big_exp - shift, hi, lo, out, inexact_out);
+    return x87_fast_round_pack(prec, sign, big_exp - shift, hi, lo, out, inexact_out);
 }
 
-X87_INLINE bool x87_fast_mul(x87_float80_t a, x87_float80_t b,
-                                x87_float80_t *out, bool *inexact_out)
+X87_INLINE bool x87_fast_mul(unsigned prec, x87_float80_t a, x87_float80_t b,
+                             x87_float80_t *out, bool *inexact_out)
 {
     const unsigned sign = (unsigned)((a.se ^ b.se) >> 15);
     if (!x87_fast_is_normal(a) || !x87_fast_is_normal(b)) {
@@ -370,7 +375,7 @@ X87_INLINE bool x87_fast_mul(x87_float80_t a, x87_float80_t b,
     }
     const int exp = (int)(a.se & 0x7fffu) + (int)(b.se & 0x7fffu) - 0x3fff;
     const x87_fast_u128_t p = x87_fast_mul64(a.sig, b.sig);
-    return x87_fast_normalize(sign, exp, p.hi, p.lo, out, inexact_out);
+    return x87_fast_normalize(prec, sign, exp, p.hi, p.lo, out, inexact_out);
 }
 
 /* The order of two normal or zero values. */
@@ -390,8 +395,8 @@ X87_INLINE bool x87_fast_compare(x87_float80_t a, x87_float80_t b, x87_rel_t *ou
     return true;
 }
 
-X87_INLINE bool x87_fast_div(x87_float80_t a, x87_float80_t b,
-                                x87_float80_t *out, bool *inexact_out)
+X87_INLINE bool x87_fast_div(unsigned prec, x87_float80_t a, x87_float80_t b,
+                             x87_float80_t *out, bool *inexact_out)
 {
     const unsigned sign = (unsigned)((a.se ^ b.se) >> 15);
     if (!x87_fast_is_normal(b)) return false;
@@ -407,9 +412,9 @@ X87_INLINE bool x87_fast_div(x87_float80_t a, x87_float80_t b,
     const uint64_t lo = x87_fast_select(halve, a.sig << 63, 0u);
     uint64_t rem;
     const uint64_t q = x87_fast_div128(hi, lo, b.sig, &rem);
-    /* No quotient of two 64-bit numbers is a tie: it would need 65 bits. */
+    /* At 64 bits a quotient cannot tie. At lower precisions only stickiness is needed. */
     const uint64_t rest = x87_fast_select(rem > b.sig - rem, (UINT64_C(1) << 63) | 1u, (uint64_t)(rem != 0u));
-    return x87_fast_round_pack(sign, exp, q, rest, out, inexact_out);
+    return x87_fast_round_pack(prec, sign, exp, q, rest, out, inexact_out);
 }
 
 /* Floor sqrt(N) and rounding bits, for 2^126 <= N < 2^128. Keep the
@@ -465,14 +470,14 @@ X87_INLINE uint64_t x87_fast_sqrt_parts(uint64_t sig, unsigned odd, uint64_t *re
     return q;
 }
 
-X87_INLINE bool x87_fast_sqrt(x87_float80_t a, x87_float80_t *out, bool *inexact_out)
+X87_INLINE bool x87_fast_sqrt(unsigned prec, x87_float80_t a, x87_float80_t *out, bool *inexact_out)
 {
     if ((a.se & 0x8000u) != 0u || !x87_fast_is_normal(a)) return false;
     const int e = (int)a.se - 0x3fff;
     const unsigned odd = (unsigned)e & 1u;
     uint64_t rest;
     const uint64_t q = x87_fast_sqrt_parts(a.sig, odd, &rest);
-    return x87_fast_round_pack(0u, (e - (int)odd) / 2 + 0x3fff, q, rest, out, inexact_out);
+    return x87_fast_round_pack(prec, 0u, (e - (int)odd) / 2 + 0x3fff, q, rest, out, inexact_out);
 }
 
 #endif /* LIBX87_DETAIL_FAST_H */
