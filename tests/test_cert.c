@@ -408,8 +408,8 @@ static int check_stores_at_powers(void)
         const double a = power * ldexp(part, (trial & 2) ? -24 : -53), b = 1.0 + ldexp(rng_unit(), -3);
         const x87_float80_t x = x87_add(ctx, x87_load(power), x87_mul(ctx, x87_load(a), x87_load(b)));
         const x87_cert_dd_t v = x87_cert_dd_add_f64(x87_cert_dd_mul_f64(a, b), power);
-        double d;
-        float f;
+        double d = 0.0;
+        float f = 0.0f;
         const bool ok_d = x87_cert_dd_to_double(v, &d), ok_f = x87_cert_dd_to_float(v, &f);
         if ((ok_d && !same_f64_bits(d, x87_to_f64(ctx, x))) || (ok_f && !same_f32_bits(f, x87_to_f32(ctx, x)))) {
             fprintf(stderr, "FAIL cert store at a power of two: %a %a %a\n", power, a, b);
@@ -426,7 +426,6 @@ static int check_elimination(void)
 {
     int decided = 0;
     const int trials = 60000;
-#if X87_CERT_NEON || X87_CERT_SSE2
     const x87_ctx_t ctx = x87_ctx_default();
     const double odd[8] = {0.0, -0.0, 4.9e-324, 1e-200, 1e200, 1e290, (double)INFINITY, (double)NAN};
     for (int trial = 0; trial < trials; ++trial) {
@@ -447,8 +446,15 @@ static int check_elimination(void)
         if (factor == 0.0 || !x87_cert_input_safe(factor)) continue;
 #if X87_CERT_NEON
         const bool ok = x87_cert_neon_eliminate_pair(target, source, vdupq_n_f64(factor));
-#else
+#elif X87_CERT_SSE2
         const bool ok = x87_cert_sse2_eliminate_pair(target, source, _mm_set1_pd(factor));
+#else
+        bool ok = true;
+        for (int i = 0; i < 2; ++i) {
+            const x87_cert_dd_t product = x87_cert_dd_mul_f64_rounded(source[i], factor);
+            const x87_cert_dd_t sum = x87_cert_dd_add_f64(product, target[i]);
+            if (!x87_cert_dd_to_double(sum, &target[i])) ok = false;
+        }
 #endif
         if (ok && (!same_f64_bits(target[0], want[0]) || !same_f64_bits(target[1], want[1]))) {
             fprintf(stderr, "FAIL cert elimination, kind %d: %a %a, not %a %a\n", kind,
@@ -459,9 +465,6 @@ static int check_elimination(void)
     }
     printf("eliminations: %d of %d cancelled pairs decided\n", decided, trials / 2);
     return decided != trials / 2;
-#else
-    return decided;
-#endif
 }
 
 /* A store near a rounding midpoint is decided when the bound ends before it, and only then. */
