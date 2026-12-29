@@ -88,8 +88,18 @@ static int check_rounding_guard(void)
     };
     int failures = 0;
     for (size_t i = 0; i < sizeof(modes) / sizeof(modes[0]); ++i) {
-        if (fesetround(modes[i]) != 0 || fegetround() != modes[i]) continue;
-        const bool expected = (modes[i] == FE_TONEAREST);
+#if defined(__wasm__)
+        /* WebAssembly still rounds to nearest after any fesetround request. */
+        const int mode = FE_TONEAREST;
+#else
+        const int mode = modes[i];
+#endif
+        const int result = fesetround(modes[i]);
+        if ((result != 0 && modes[i] == mode) || fegetround() != mode) {
+            fprintf(stderr, "FAIL setting rounding mode %d\n", modes[i]);
+            ++failures;
+        }
+        const bool expected = mode == FE_TONEAREST;
         double d = 0.0;
         float f = 0.0f;
         const x87_cert_dd_t zero = x87_cert_dd_exact(-0.0);
@@ -102,7 +112,7 @@ static int check_rounding_guard(void)
             ++failures;
         }
     }
-    fesetround(saved);
+    failures += fesetround(saved) != 0;
     return failures;
 }
 
