@@ -1,10 +1,8 @@
 /* Standalone prototype verification. Generate the input with binary32_reference.py.
  * Expected values never pass through a host floating-point conversion. */
 #include "binary32.h"
+#include "binary32_fenv.h"
 #include "binary32_vectors.h"
-#if defined(__aarch64__)
-#include "binary32_arm64.h"
-#endif
 
 #include <fenv.h>
 #include <stdio.h>
@@ -106,11 +104,7 @@ int main(int argc, char **argv)
         free(data);
         return 2;
     }
-#if defined(__aarch64__)
-    const int result = check_arm64(check_vectors, data, pairs, points);
-#else
-    const int result = check_vectors(data, pairs, points);
-#endif
+    const int result = check_modes(check_vectors, data, pairs, points);
     const int flags = fetestexcept(FE_ALL_EXCEPT);
     if (fesetenv(&saved) || flags) {
         fprintf(stderr, "floating-point environment failure: flags=%x\n", (unsigned)flags);
