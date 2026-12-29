@@ -11,6 +11,9 @@ function(libx87_configure_test target)
     endif ()
 endfunction()
 
+add_executable(libx87_bench_arithmetic EXCLUDE_FROM_ALL bench_arithmetic.c)
+libx87_configure_test(libx87_bench_arithmetic)
+
 foreach (name ext80 transcendentals state cert)
     add_executable(libx87_test_${name} test_${name}.c)
     target_compile_features(libx87_test_${name} PRIVATE c_std_17)
