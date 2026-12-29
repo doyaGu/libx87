@@ -319,7 +319,7 @@ static __attribute__((noinline)) void transform_full(uint32_t out[3], const uint
     transform_columns(out, m, in, false);
 }
 
-static void transform_point(uint32_t out[3], const uint32_t m[16], const uint32_t in[3])
+static inline void transform_point(uint32_t out[3], const uint32_t m[16], const uint32_t in[3])
 {
     /* Nonzero inputs in [2^-39, 2^40) give rounded products divisible by
      * 2^-101. Sums stay on this grid even with cancellation, and below 2^83.
