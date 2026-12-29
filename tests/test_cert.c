@@ -6,6 +6,10 @@
 #include <libx87/cert.h>
 #include <libx87/x87.h>
 
+#if defined(_MSC_VER) && defined(_M_ARM64)
+#include <intrin.h>
+#endif
+
 #include <fenv.h>
 #include <math.h>
 #include <stdint.h>
@@ -487,10 +491,110 @@ static int check_stores_at_midpoints(void)
     return 0;
 }
 
+static int check_subnormal_inputs(void)
+{
+    /* Runtime inputs on both sides of the normal boundary, with both signs. */
+    static const volatile struct {
+        uint32_t single;
+        uint64_t wide;
+        uint16_t se32, se64;
+        uint64_t sig32, sig64;
+        unsigned flags;
+    } cases[] = {
+        {0, 0, 0, 0, 0, 0, 0},
+        {1, 1, 0x3f6a, 0x3bcd, UINT64_C(0x8000000000000000), UINT64_C(0x8000000000000000), X87_EXC_DENORMAL},
+        {0x007fffffu, UINT64_C(0x000fffffffffffff), 0x3f80, 0x3c00,
+         UINT64_C(0xfffffe0000000000), UINT64_C(0xfffffffffffff000), X87_EXC_DENORMAL},
+        {0x00800000u, UINT64_C(0x0010000000000000), 0x3f81, 0x3c01,
+         UINT64_C(0x8000000000000000), UINT64_C(0x8000000000000000), 0}
+    };
+    int failures = 0;
+    for (unsigned i = 0; i < 2 * sizeof(cases) / sizeof(cases[0]); ++i) {
+        const unsigned k = i / 2;
+        const unsigned sign = (i & 1u) << 15;
+        const uint32_t single = cases[k].single | (sign << 16);
+        const uint64_t wide = cases[k].wide | ((uint64_t)sign << 48);
+        float f;
+        double d;
+        memcpy(&f, &single, sizeof(f));
+        memcpy(&d, &wide, sizeof(d));
+        const x87_float80_t a = x87_from_f32(f), b = x87_from_f64(d);
+        x87_state_t st;
+        x87_state_init(&st, X87_PREC_64, X87_ROUND_NEAREST);
+        const x87_float80_t x = x87_state_load_f32(&st, f);
+        const unsigned single_flags = x87_state_get_exceptions(&st);
+        x87_state_clear_exceptions(&st);
+        const x87_float80_t y = x87_state_load_f64(&st, d);
+        if (a.se != (cases[k].se32 | sign) || a.sig != cases[k].sig32 ||
+            b.se != (cases[k].se64 | sign) || b.sig != cases[k].sig64 ||
+            x.se != a.se || x.sig != a.sig || y.se != b.se || y.sig != b.sig ||
+            single_flags != cases[k].flags || x87_state_get_exceptions(&st) != cases[k].flags) {
+            fprintf(stderr, "FAIL subnormal load, case %u\n", i);
+            ++failures;
+        }
+    }
+    return failures;
+}
+
+#if X87_CERT_NEON
+static uint64_t read_fpcr(void)
+{
+#if defined(_MSC_VER)
+    return (uint64_t)_ReadStatusReg(ARM64_FPCR);
+#else
+    uint64_t fpcr;
+    __asm__ __volatile__("mrs %0, fpcr" : "=r"(fpcr) : : "memory");
+    return fpcr;
+#endif
+}
+
+static void write_fpcr(uint64_t fpcr)
+{
+#if defined(_MSC_VER)
+    _WriteStatusReg(ARM64_FPCR, (int64_t)fpcr);
+#else
+    __asm__ __volatile__("msr fpcr, %0" : : "r"(fpcr) : "memory");
+#endif
+}
+#endif
+
+static int check_gradual_underflow(void)
+{
+    int (*volatile check)(void) = check_subnormal_inputs;
+    int failures = 0;
+#if X87_CERT_NEON
+    const uint64_t saved = read_fpcr();
+    const uint64_t flush = UINT64_C(1) << 24;
+    for (unsigned i = 0; i < 2; ++i) {
+        const uint64_t control = (saved & ~flush) | (i ? flush : 0);
+        write_fpcr(control);
+        failures += read_fpcr() != control;
+        failures += check();
+        failures += read_fpcr() != control;
+    }
+    write_fpcr(saved);
+#elif X87_CERT_SSE2 && !defined(__wasm__)
+    const unsigned saved = _mm_getcsr();
+    const unsigned modes[] = {0, 0x40u, 0x8000u, 0x8040u};
+    for (size_t i = 0; i < sizeof(modes) / sizeof(modes[0]); ++i) {
+        const unsigned control = (saved & ~0x8040u) | modes[i];
+        _mm_setcsr(control);
+        failures += _mm_getcsr() != control;
+        failures += check();
+        failures += ((_mm_getcsr() ^ control) & ~63u) != 0u;
+    }
+    _mm_setcsr(saved);
+#else
+    failures += check();
+#endif
+    return failures;
+}
+
 int main(void)
 {
     int failures = 0;
     failures += check_rounding_guard();
+    failures += check_gradual_underflow();
     failures += check_intermediate_bounds();
     failures += check_certified_ops();
     failures += check_exact_results();

@@ -187,17 +187,20 @@ X87_INLINE bool x87_fast_round_pack(unsigned prec, unsigned sign, int exp, uint6
     return true;
 }
 
+/* Test the exponent before the fraction. Clang can turn a test of all
+ * magnitude bits against zero into a floating comparison affected by DAZ. */
 X87_INLINE bool x87_fast_load_f32(float v, x87_float80_t *out)
 {
     uint32_t bits;
     memcpy(&bits, &v, sizeof(bits));
-    if ((bits & 0x7fffffffu) == 0u) {
+    const uint32_t exp = (bits >> 23) & 0xffu;
+    if (exp == 0u) {
+        if ((bits & 0x7fffffu) != 0u) return false;
         out->sig = 0u;
         out->se = (uint16_t)((bits >> 31) << 15);
         return true;
     }
-    const uint32_t exp = (bits >> 23) & 0xffu;
-    if (exp - 1u >= 0xfeu) return false;
+    if (exp == 0xffu) return false;
     out->sig = (uint64_t)((bits & 0x7fffffu) | 0x800000u) << 40;
     out->se = (uint16_t)((exp - 127u + 0x3fffu) | ((bits >> 31) << 15));
     return true;
@@ -207,13 +210,14 @@ X87_INLINE bool x87_fast_load_f64(double v, x87_float80_t *out)
 {
     uint64_t bits;
     memcpy(&bits, &v, sizeof(bits));
-    if ((bits << 1) == 0u) {
+    const uint32_t exp = (uint32_t)((bits >> 52) & 0x7ffu);
+    if (exp == 0u) {
+        if ((bits & UINT64_C(0x000fffffffffffff)) != 0u) return false;
         out->sig = 0u;
         out->se = (uint16_t)((bits >> 63) << 15);
         return true;
     }
-    const uint32_t exp = (uint32_t)((bits >> 52) & 0x7ffu);
-    if (exp - 1u >= 0x7feu) return false;
+    if (exp == 0x7ffu) return false;
     out->sig = ((bits & UINT64_C(0xfffffffffffff)) | (UINT64_C(1) << 52)) << 11;
     out->se = (uint16_t)((exp - 1023u + 0x3fffu) | (uint32_t)((bits >> 63) << 15));
     return true;
