@@ -14,16 +14,30 @@ endfunction()
 add_executable(libx87_bench_arithmetic EXCLUDE_FROM_ALL bench_arithmetic.c)
 libx87_configure_test(libx87_bench_arithmetic)
 
-# Standalone arithmetic experiment using the GCC/Clang vector extensions.
-if (CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
-    add_executable(libx87_bench_binary32 EXCLUDE_FROM_ALL bench_binary32.c)
-    target_compile_features(libx87_bench_binary32 PRIVATE c_std_17)
-    libx87_configure_test(libx87_bench_binary32)
-
-    # Generate the reference file on the host with tests/binary32_reference.py.
-    add_executable(libx87_test_binary32 EXCLUDE_FROM_ALL test_binary32.c)
-    target_compile_features(libx87_test_binary32 PRIVATE c_std_17)
-    libx87_configure_test(libx87_test_binary32)
+option(LIBX87_BUILD_BINARY32_TESTS "Verify the experimental binary32 arithmetic and point transforms" OFF)
+if (LIBX87_BUILD_BINARY32_TESTS)
+    if (NOT CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
+        message(FATAL_ERROR "The binary32 tests require GCC or Clang vector extensions")
+    endif ()
+    find_package(Python3 REQUIRED COMPONENTS Interpreter)
+    set(vectors "${CMAKE_CURRENT_BINARY_DIR}/binary32.bin")
+    add_custom_command(OUTPUT "${vectors}"
+        COMMAND Python3::Interpreter "${CMAKE_CURRENT_SOURCE_DIR}/binary32_reference.py" "${vectors}"
+        DEPENDS binary32_reference.py
+        VERBATIM
+    )
+    add_executable(libx87_test_binary32 test_binary32.c "${vectors}")
+    add_executable(libx87_test_binary32_sweep test_binary32_sweep.c)
+    add_executable(libx87_bench_binary32 bench_binary32.c)
+    foreach (target libx87_test_binary32 libx87_test_binary32_sweep libx87_bench_binary32)
+        target_compile_features(${target} PRIVATE c_std_17)
+        set_target_properties(${target} PROPERTIES C_EXTENSIONS OFF)
+        libx87_configure_test(${target})
+    endforeach ()
+    add_test(NAME libx87_binary32 COMMAND libx87_test_binary32 "${vectors}")
+    add_test(NAME libx87_binary32_sweep COMMAND libx87_test_binary32_sweep)
+    # Without --bench, compare every result against the existing software engine.
+    add_test(NAME libx87_binary32_x87 COMMAND libx87_bench_binary32)
 endif ()
 
 foreach (name ext80 transcendentals state cert)

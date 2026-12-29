@@ -2,7 +2,17 @@ name: Binary32 on macOS ARM64
 
 on:
   push:
-    branches: [codex/verify-binary32-macos-arm64]
+    branches: [c]
+    paths:
+      - '.github/workflows/binary32-macos.yml'
+      - 'tests/*binary32*'
+      - 'tests/CMakeLists.txt'
+  pull_request:
+    branches: [c]
+    paths:
+      - '.github/workflows/binary32-macos.yml'
+      - 'tests/*binary32*'
+      - 'tests/CMakeLists.txt'
   workflow_dispatch:
 
 permissions:
@@ -95,9 +105,8 @@ jobs:
         if: ${{ !cancelled() }}
         run: |
           set -euo pipefail
-          cmake -S . -B build/release -DCMAKE_BUILD_TYPE=Release -DLIBX87_BUILD_TESTS=ON -DLIBX87_ENABLE_LTO=ON
+          cmake -S . -B build/release -DCMAKE_BUILD_TYPE=Release -DLIBX87_ENABLE_LTO=ON \
+            -DLIBX87_BUILD_TESTS=ON -DLIBX87_BUILD_BINARY32_TESTS=ON
           cmake --build build/release --parallel
-          ctest --test-dir build/release --output-on-failure --no-tests=error
-          cmake --build build/release --target libx87_test_binary32 libx87_bench_binary32 --parallel
-          build/release/tests/libx87_test_binary32 build/vectors.bin
-          build/release/tests/libx87_bench_binary32
+          cmp build/vectors.bin build/release/tests/binary32.bin
+          ctest --test-dir build/release --verbose --no-tests=error
