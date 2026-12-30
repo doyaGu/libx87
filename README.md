@@ -89,7 +89,6 @@ cmake --install build --prefix /your/prefix
 | Option | Default | Description |
 |---|---|---|
 | `LIBX87_BUILD_TESTS` | `ON` (top-level) / `OFF` (subproject) | Build and register the CTest unit and compatibility suites |
-| `LIBX87_BUILD_BINARY32_TESTS` | `OFF` | Add the experimental binary32 tests to the test build (GCC or Clang and Python 3) |
 | `LIBX87_INSTALL` | `ON` (top-level) / `OFF` (subproject) | Generate `cmake --install`, CMake config package, and `libx87.pc` rules |
 | `LIBX87_ENABLE_LTO` | `ON` | Enable Release IPO/LTO on Apple (`ld64`) and MSVC toolchains |
 
@@ -108,25 +107,10 @@ When using `<libx87/cert.h>`, compile the consumer translation unit with unfused
 IEEE-754 arithmetic (`-ffp-contract=off -fno-fast-math` on GCC/Clang,
 `/fp:strict` on MSVC; avoid `-frounding-math` on LLVM).
 
-### Binary32 arithmetic and point transforms
-
-The prototype lives entirely under `tests/`. Each multiplication and addition
-rounds to binary32 with ties to even, including intermediate point coordinates.
-The test driver changes and restores the floating-point environment. The
-arithmetic itself must preserve the caller's control and status bits.
-
-```sh
-cmake -S . -B build-binary32 -DCMAKE_BUILD_TYPE=Release -DLIBX87_BUILD_TESTS=ON -DLIBX87_BUILD_BINARY32_TESTS=ON
-cmake --build build-binary32 --config Release --parallel
-ctest --test-dir build-binary32 -C Release --output-on-failure
-```
-
-Python generates the reference vectors using integer arithmetic. CTest checks
-the results under 32 MXCSR states on x86-64 or 32 FPCR/FPSR states on AArch64.
-Separate tests sweep rounding boundaries and compare against the x87 software
-engine. The macOS workflow also checks the vectors with 640-bit MPFR. MPFR
-does not preserve NaN payloads, so the verifier checks those bits separately
-using the x87 propagation rule.
+The standard test suite checks `x87_add_float` and `x87_multiply_float`
+against integer rounding results across all significands in [1, 2) and at
+the normal/subnormal boundary. On x86 and AArch64, it also checks selected
+edge cases under 32 combinations of host control and exception flags.
 
 ## Accuracy & Performance
 
