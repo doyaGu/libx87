@@ -40,7 +40,7 @@ if (LIBX87_BUILD_BINARY32_TESTS)
     add_test(NAME libx87_binary32_x87 COMMAND libx87_bench_binary32)
 endif ()
 
-foreach (name ext80 transcendentals state cert)
+foreach (name ext80 float transcendentals state cert)
     add_executable(libx87_test_${name} test_${name}.c)
     target_compile_features(libx87_test_${name} PRIVATE c_std_17)
     set_target_properties(libx87_test_${name} PROPERTIES C_EXTENSIONS OFF)

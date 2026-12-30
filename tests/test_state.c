@@ -1,5 +1,5 @@
 /* test_state.c -- Stateful x87_state_t exception flags, isolation, quiet vs.
- * signaling compare, x87_add_float/x87_multiply_float, and rpcndr macro safety.
+ * signaling compare, and rpcndr macro safety.
  */
 #define small char
 #include <libx87/x87.h>
@@ -244,10 +244,6 @@ int main(void)
     failures += (x87_state_get_exceptions(&st) != (unsigned)X87_EXC_UNDERFLOW);
     x87_state_clear_exceptions(&st);
 
-    /* x87_add_float and x87_multiply_float single-rounding checks */
-    failures += (x87_add_float(1.0f, 2.0f) != 3.0f);
-    failures += (x87_multiply_float(1.5f, -4.0f) != -6.0f);
-    failures += !isnan(x87_multiply_float(0.0f, INFINITY));
     failures += !eq80(x87_state_exp(&st, zero), one);
     failures += check_add_alignment();
     failures += check_float_conversions();
