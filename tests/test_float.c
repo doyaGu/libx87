@@ -91,17 +91,84 @@ static int check_cases(void)
     return 0;
 }
 
+/* Cross-check all finite exponent pairs against the extended engine.
+ * Products use at most 48 bits. Sums that can affect binary32 rounding
+ * fit in 64 bits, even when the smaller term breaks a tie. */
+static int check_exponents(void)
+{
+    const x87_ctx_t ctx = x87_ctx_make(X87_PREC_64, X87_ROUND_NEAREST);
+    for (uint32_t i = 0; i < 255; ++i) {
+        for (uint32_t j = 0; j < 255; ++j) {
+            const uint32_t a = (i << 23) | ((i * 7919u + j * 65537u) & 0x7fffffu);
+            const uint32_t b = (j << 23) | ((j * 8191u + i) & 0x7fffffu);
+            const x87_float80_t x = x87_from_f32(from_bits(a));
+            const x87_float80_t y = x87_from_f32(from_bits(b));
+            const float sum = x87_to_f32(ctx, x87_add(ctx, x, y));
+            const float diff = x87_to_f32(ctx, x87_sub(ctx, x, y));
+            const float product = x87_to_f32(ctx, x87_mul(ctx, x, y));
+            if (check(a, b, bits_of(sum), false) ||
+                check(a, b | 0x80000000u, bits_of(diff), false) ||
+                check(a, b, bits_of(product), true)) return 1;
+        }
+    }
+    return 0;
+}
+
+static uint32_t nearest(uint32_t n, uint32_t d)
+{
+    const uint32_t q = n / d, r = n % d;
+    return q + (uint32_t)(2 * r > d || (2 * r == d && (q & 1u)));
+}
+
+static int check_signed(uint32_t a, uint32_t b, uint32_t expected, bool multiply)
+{
+    const uint32_t sign = 0x80000000u;
+    return check(a, b, expected, multiply) ||
+           check(a | sign, multiply ? b : b | sign, expected | sign, multiply);
+}
+
+static int sweep(void)
+{
+    /* All subnormals and all values in the lowest normal binade. */
+    for (uint32_t i = 0; i < 0x1000000u; ++i)
+        if (check_signed(i, 0x3f000000u, nearest(i, 2), true)) return 1;
+
+    for (uint32_t i = 0; i < 0x800000u; ++i) {
+        const uint32_t a = 0x3f800000u + i;
+        if (check_signed(a, 0x337fffffu, a, false) ||
+            check_signed(a, 0x33800000u, a + (a & 1u), false) ||
+            check_signed(a, 0x33800001u, a + 1, false)) return 1;
+
+        /* A larger addend can carry the sum across 2. In units of
+         * 2^-30 the three addends are 2^23 + 63, 2^23 + 64 and 2^23 + 65. */
+        for (uint32_t j = 0; j < 3; ++j) {
+            const uint32_t sum = ((0x800000u + i) << 7) + 0x800000u + 63u + j;
+            const uint32_t expected = sum < 0x80000000u ? 0x3f000000u + nearest(sum, 128)
+                                                        : 0x3f800000u + nearest(sum, 256);
+            if (check(a, 0x3c00003fu + j, expected, false)) return 1;
+        }
+
+        /* Multiplication by 1.5 crosses the binade boundary at 2. */
+        const uint32_t n = (0x800000u + i) * 3;
+        const uint32_t product = n < 0x2000000u ? 0x3f000000u + nearest(n, 2) : 0x3f800000u + nearest(n, 4);
+        if (check_signed(a, 0x3fc00000u, product, true)) return 1;
+    }
+    return 0;
+}
+
 int main(void)
 {
     fenv_t saved;
     if (feholdexcept(&saved)) return 2;
     const int cases = check_cases();
+    const int exponents = check_exponents();
+    const int boundaries = sweep();
     const int flags = fetestexcept(FE_ALL_EXCEPT);
     if (fesetenv(&saved) || flags) {
         fprintf(stderr, "floating-point environment failure: flags=%x\n", (unsigned)flags);
         return 1;
     }
-    if (cases) return 1;
+    if (cases || exponents || boundaries) return 1;
     puts("test_float: OK");
     return 0;
 }
